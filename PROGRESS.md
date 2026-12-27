@@ -11,6 +11,8 @@ The positive-volatility evaluator and published artifacts remain unchanged.
 
 The [reader guide](docs/product/DETERMINISTIC_GREEKS.md) follows one call from price to delta. The clean build, example and [browser checks](docs/agent_runs/20261227_050318_ticket-100_reader-guide/TESTS.md) cover the corrected source on this branch.
 
+The [fractional-day check](docs/product/FRACTIONAL_VEGA.md) complements the integer-day reference. A deliberately rounded vega fails a position-value slope test. The unmodified extension passed all 192 rows. [Test scope](docs/agent_runs/20261227_054837_ticket-100_fractional-vega/TESTS.md).
+
 ## 2026-01-26
 Normalized tracking policy: moved local-only ignores into `.gitignore`, cleared `.git/info/exclude`, ensured scaffold dirs/READMEs, tracked missing agent run logs, and untracked zip bundles from the index. Run log: `docs/agent_runs/20260126_192914_ticket-00_tracking-policy-normalization/`.
 gpt-bundle now outputs to `artifacts/_local/gpt_bundles/` and supports dirty-tree-safe bundling via stash wrapper with `--no-stash` override; docs note added for the scratch bundle path.

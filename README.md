@@ -86,6 +86,19 @@ cmake --build build --target unit_tests -j 2
 build/unit_tests --gtest_filter='BlackScholes*:*PortfolioRisk*'
 ```
 
+## Can a vega check miss nine hours?
+
+A service can round a 1.375-day maturity to one day for vega and leave
+prices unchanged. The [fractional-day example](docs/product/FRACTIONAL_VEGA.md)
+shows why a whole-day test misses this injected error. The native library
+passed. The implementation checkout above predates this test. With that
+module installed, switch to the guide branch for the test file.
+
+```bash
+git switch codex/ticket-100-deterministic-greeks
+python tests/test_fractional_vega.py -v
+```
+
 ## How fast is a batch?
 
 On one Apple M3 Pro, the v0.4.0 evaluator took **4.94 ms** for 100,000 calls
