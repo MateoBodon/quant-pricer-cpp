@@ -1,189 +1,102 @@
-# Derivatives Pricing and Risk System
+# European portfolio risk and stress
 
-Status: **v0.4.0 public product contract and evidence hub**.
+Use `bs_portfolio_risk` to ask how a book responds to small changes.
+Use `bs_portfolio_scenarios` to ask what it would be worth after a specific
+shock. The second function applies the shock to each position and runs
+Black–Scholes again. A shock can move a contract through its strike or all
+the way to expiry, where a local approximation can be misleading.
 
-## What v0.4.0 ships
-
-The release adds two production-shaped Black–Scholes European portfolio APIs:
-
-- `bs_portfolio_risk`: vectorized price, value, delta, gamma, vega, theta, and
-  rho with quantity-weighted portfolio totals;
-- `bs_portfolio_scenarios`: exact five-factor stress repricing with compact
-  aggregate-only output or optional position attribution.
-
-The same release retains the established analytic, Monte Carlo/QMC, PDE,
-Heston, SSVI, exotic-option, VaR/ES, C++/CMake, Python, and reproducible
-artifact surfaces from v0.3.7. It does not replace those engines or inflate
-their claim boundaries.
-
-The recorded Apple M3 Pro evaluator measured `20.18x` risk-batch speedup and
-`27.92x` aggregate-scenario speedup, with independent QuantLib errors no worse
-than `3.91e-14` for price, `3.40e-12` for Greeks, and `2.66e-13` for portfolio
-scenario P&L. Exact zero-shock identity and 32/32 concurrent replay identity
-also passed. These numbers remain bound to their host, workloads, and receipts.
-
-Download signed-off wheels, the source distribution, validation payload, and
-machine-readable release manifest from the
-[v0.4.0 GitHub release](https://github.com/MateoBodon/quant-pricer-cpp/releases/tag/v0.4.0).
+**Version note.** The [v0.4.0 release](https://github.com/MateoBodon/quant-pricer-cpp/releases/tag/v0.4.0)
+has a zero-volatility sensitivity bug. The [deterministic case study](DETERMINISTIC_GREEKS.md)
+explains the source correction and its limits. The timings below belong
+to the original v0.4.0 evaluation.
 
 ## API contract
 
-The selected surface accepts a contiguous `float64` position matrix with eight
-columns:
+The [Python example](https://github.com/MateoBodon/quant-pricer-cpp/blob/fd52fa42d2c198630743f16e3406598610ee8f29/python/examples/portfolio_risk.py)
+uses contiguous `float64` matrices. The [C++ API](https://github.com/MateoBodon/quant-pricer-cpp/blob/fd52fa42d2c198630743f16e3406598610ee8f29/include/quant/portfolio.hpp)
+uses vectors of `VanillaPosition` and `MarketShock`.
 
-`option_type, quantity, spot, strike, rate, dividend, volatility, time`
+| Input | Columns in order |
+| --- | --- |
+| Positions | type, quantity, spot, strike, rate, dividend yield, volatility, years to expiry |
+| Shocks | spot return, volatility shift, rate shift, yield shift, elapsed years |
 
-`option_type` is `1` for a call and `-1` for a put. A risk batch returns
-position-level columns:
+Type is 1 for calls and −1 for puts. A negative quantity is a short.
+Rates and dividend yields compound continuously. Spot moves by a fraction,
+so −0.10 removes 10%. The next three shifts are additive, so +0.01 adds
+one percentage point. Time remaining floors at zero.
 
-`price, value, delta, gamma, vega, theta, rho`
+**Risk.** Each row gives a unit price, then quantity-weighted value, delta,
+gamma, vega, theta and rho. Totals sum the last six columns. Vega and rho
+are per unit change in volatility and rate. Multiply by 0.01 for a
+one-percentage-point approximation. Calendar theta is per year. Summing
+deltas across unrelated underliers can obscure exposure. Group by underlier
+before interpreting that total.
 
-Portfolio-total columns are the quantity-weighted fields:
+**Scenarios.** Each output is the change in value from the original book.
+`detail=False` returns one P&L per shock and leaves `position_pnl` as
+`None`. With `detail=True`, attribution adds a dense matrix with one row
+per shock and one column per position. For 16 shocks and 20,000 positions,
+the totals take 128 bytes and that extra matrix takes 2,560,000 bytes.
+These are array payloads. The benchmark process peaked at 121,831,424 bytes.
 
-`value, delta, gamma, vega, theta, rho`
+The [implementation](https://github.com/MateoBodon/quant-pricer-cpp/blob/fd52fa42d2c198630743f16e3406598610ee8f29/src/portfolio.cpp)
+rejects empty books, invalid types, nonfinite inputs, nonpositive spot
+or strike, negative time or volatility, spot returns at or below −100%,
+negative elapsed time and negative shocked volatility. Finite inputs can
+still overflow intermediate calculations at extreme magnitudes.
 
-Position sensitivities are quantity-weighted except `price`. Vega is per 1.0
-absolute volatility and theta is the analytic Black-Scholes calendar-time
-sensitivity already used by the library.
+## What the benchmark measured
 
-**Zero volatility in the source tree after v0.4.0.** Before expiry, exercise
-depends on the forward `F = S exp((r-q)T)`. A call with `F > K` has delta
-`exp(-qT)`, calendar theta `q S exp(-qT) - r K exp(-rT)` and rho
-`T K exp(-rT)`. An exercised put uses the opposite signs. An unexercised
-option has zero sensitivities away from the boundary.
+The [benchmark script](https://github.com/MateoBodon/quant-pricer-cpp/blob/fd52fa42d2c198630743f16e3406598610ee8f29/scripts/benchmark_portfolio_risk.py)
+timed a native batch against a Python loop calling scalar C++ bindings.
+Each method ran once to warm up and seven times for measurement. The table
+shows medians with the full observed range in parentheses, in milliseconds.
 
-At exact floating-point equality `F = K`, delta, theta and rho take the
-midpoint of the one-sided slopes. Vega takes its right derivative
-`S exp(-qT) sqrt(T / (2 pi))`. Gamma is undefined at the kink and the API
-returns zero by convention. At expiry, intrinsic delta takes precedence
-(including ±0.5 for a tie) and all other Greeks return zero.
+| Workload | Batch | Python loop |
+| --- | ---: | ---: |
+| Risk, 100,000 calls | 4.94 (4.55–5.00) | 99.63 (98.32–103.25) |
+| Stress, 20,000 positions × 16 shocks | 9.96 (9.93–10.07) | 278.08 (275.63–288.28) |
 
-A scenario matrix has five columns:
+**Risk.** The batch handled 20.25 million calls per second. It reused
+discounts, normal densities and CDF inputs across price and five Greeks.
+The loop made four calls per option for price, delta, gamma and vega,
+adding them to one accumulator. The batch also supplied theta, rho,
+separate position outputs and totals. The 20.18× timing ratio compares
+different amounts of work. It cannot isolate the effect of C++ arithmetic
+or predict a gain over optimized array code.
 
-`spot_return, volatility_shift, rate_shift, dividend_shift, time_elapsed`
+**Stress.** Both paths repriced the same mixed book and returned aggregate
+P&L. The largest absolute difference was `4.37e-11`. The batch processed
+32.13 million position–shock pairs per second, a 27.92× ratio against
+the scalar loop. Neither timing includes detailed attribution.
 
-Each scenario performs exact repricing with `spot * (1 + spot_return)`, additive
-rate/dividend/volatility shifts, and `max(time - time_elapsed, 0)`. It returns
-scenario-level portfolio P&L and may optionally return the contiguous
-scenario-major position P&L matrix. Inputs that are non-finite, have an unknown
-option type, make spot/strike/volatility invalid, use negative time or elapsed
-time, or would overflow an output allocation fail closed before pricing.
+The [raw timings](https://github.com/MateoBodon/quant-pricer-cpp/blob/fd52fa42d2c198630743f16e3406598610ee8f29/docs/artifacts/portfolio_risk_benchmark_v1.json)
+come from an Apple M3 Pro with Apple clang 21, Python 3.12.2 and NumPy 2.5.0
+on July 15, 2026. Seven runs on one host give little information about
+tail latency or other hardware. The [build record](https://github.com/MateoBodon/quant-pricer-cpp/blob/fd52fa42d2c198630743f16e3406598610ee8f29/docs/artifacts/portfolio_risk_release_v040.json)
+identifies the tested wheel from commit `60c4e9da` and its digest.
 
-## Evaluator
+## Numerical checks
 
-The capability is promotable only if all of the following pass without changing
-the frozen tolerances after seeing results:
+The [QuantLib comparison](https://github.com/MateoBodon/quant-pricer-cpp/blob/fd52fa42d2c198630743f16e3406598610ee8f29/tests/test_python_portfolio_risk_fast.py)
+used 60 positive-volatility positions and 72 scenario cells. The
+[largest absolute differences](https://github.com/MateoBodon/quant-pricer-cpp/blob/fd52fa42d2c198630743f16e3406598610ee8f29/docs/artifacts/portfolio_risk_quantlib_parity_v1.json)
+were `3.91e-14` for price, `3.40e-12` for a Greek (theta), `2.06e-13` for
+position P&L and `2.66e-13` for portfolio P&L. A zero shock returned zero.
 
-- **Independent correctness:** deterministic calm, skew, carry, near-expiry,
-  deep-ITM/OTM, long/short, call/put cases agree with QuantLib analytic European
-  prices and available Greeks to `1e-10` absolute or `1e-10` relative tolerance;
-  exact scenario P&L agrees with an independently constructed QuantLib repricer
-  to `1e-9` absolute tolerance.
-- **Internal identities:** portfolio totals equal the exact sum of returned
-  position contributions; zero shocks produce exactly zero P&amp;L; scenario order,
-  position order, and repeated/concurrent calls are deterministic.
-- **Robustness:** invalid shapes, values, option types, post-shock states, and
-  oversized allocations fail before partial output is returned. Expiry behavior
-  agrees with intrinsic-value conventions.
-- **Performance:** on the recorded host/toolchain, the native Python risk batch
-  is at least `10x` faster than equivalent existing scalar binding calls for a
-  fixed 100,000-position canary, and exact aggregate-only scenario repricing is
-  at least `10x` faster than scalar binding orchestration on a fixed workload.
-  Median of at least seven measured repetitions is used after warm-up.
-- **Resources:** wall time, throughput, peak RSS, input/output sizes, CPU model,
-  OS, compiler, Python, NumPy, QuantLib, and package version are recorded in a
-  deterministic JSON receipt. Detailed scenario output must document its
-  `scenario_count * position_count * 8`-byte payload; aggregate-only mode must
-  avoid allocating that matrix.
-- **Product surface:** public C++ declarations, installed Python bindings,
-  focused native tests, an independent Python/QuantLib test, a runnable example,
-  and concise README/limitations agree on units and shapes.
-- **Regression:** focused tests, the relevant FAST suite, data-policy guard, and
-  an installed-wheel smoke test pass. Sanitizer coverage is required for the new
-  native core unless the current toolchain cannot support it, in which case the
-  exact limitation is recorded.
+The 32 concurrent scenario replays matched numerically. The JSON field
+says `bitwise_identical`, but the evaluator used NumPy array equality,
+which treats positive and negative zero as equal. The release check alone
+cannot establish bytewise identity.
 
-## Claim boundary
+The original evaluation also reported 89 FAST passes, one RNG skip and two
+failures in locked SSVI hedge checks. The [later regression run](https://github.com/MateoBodon/quant-pricer-cpp/blob/fd52fa42d2c198630743f16e3406598610ee8f29/docs/agent_runs/20261227_040042_ticket-100_deterministic-greeks/TESTS.md)
+had a different test selection. Its passing count cannot resolve the older
+failures.
 
-This is deterministic Black-Scholes valuation and stress infrastructure, not a
-market-risk model validation, forecast, hedge-profit, P&L, or live-trading
-claim. Scenario outputs are conditional on user-provided shocks and unchanged
-model assumptions. Model risk, volatility-surface dynamics, early exercise,
-barriers, counterparty exposure, and cross-asset correlation remain outside the
-first contract.
-
-## Verified outcome
-
-| Evaluator | Frozen gate | Current evidence | Result |
-|---|---:|---:|---|
-| QuantLib price/Greek parity | abs or rel `<=1e-10` | worst price `3.91e-14`; worst Greek `3.40e-12` (theta) | pass |
-| QuantLib exact scenario P&L | abs `<=1e-9` | position `2.06e-13`; portfolio `2.66e-13` | pass |
-| Zero-shock identity | exact zero | exact zero | pass |
-| Concurrent determinism | bitwise identical | 32/32 concurrent replays identical | pass |
-| Risk-batch speedup | `>=10x` | `20.18x`; 20.25M positions/s | pass |
-| Scenario speedup | `>=10x` | `27.92x`; 32.13M cells/s | pass |
-| Installed API | exact v0.4.0 wheel | wheel import, API smoke, version identity | pass |
-| Native sanitizers | ASan + UBSan | five focused tests pass | pass |
-
-The installed-wheel benchmark used an Apple M3 Pro, Apple clang 21.0.0,
-Python 3.12.2, NumPy 2.5.0, and QuantLib 1.42.1. It measured medians after one
-warm-up over seven repetitions. The risk workload contains 100,000 positions;
-the scenario workload contains 20,000 positions by 16 shocks. Peak process RSS
-was 121,831,424 bytes. Aggregate scenario output was 128 bytes; requesting full
-attribution for that workload would create a 2,560,000-byte matrix.
-
-The first unfused risk implementation reached only `9.94x` and failed the
-frozen `10x` gate. The promoted fused analytic path reuses `d1`, `d2`, discount,
-and density terms across price and all six Greeks; the gate was not relaxed.
-
-Evidence:
-
-- [`portfolio_risk_quantlib_parity_v1.json`](../artifacts/portfolio_risk_quantlib_parity_v1.json)
-- [`portfolio_risk_benchmark_v1.json`](../artifacts/portfolio_risk_benchmark_v1.json)
-- [`portfolio_risk_release_v040.json`](../artifacts/portfolio_risk_release_v040.json)
-- implementation commit `60c4e9daefbbe481b3002eaa6c1429b069ae79b3`
-
-## Before and after
-
-| Product surface | Before v0.4.0 | v0.4.0 |
-|---|---|---|
-| Portfolio valuation | user-maintained scalar Python loop | one native `(n,8)` batch |
-| Portfolio Greeks | no aggregate API | value, delta, gamma, vega, theta, rho |
-| Stress testing | no cross-position scenario API | five-factor exact repricing |
-| Attribution memory | user-controlled/unbounded | explicit aggregate-only or detailed mode |
-| Correctness proof | scalar BS tests | independent QuantLib portfolio and scenario parity |
-| Packaging | v0.3.7 cross-platform wheel baseline | v0.4.0 wheels + build-complete sdist + installed smoke + release manifest |
-
-## Verification inherited by the release
-
-- Five focused native tests passed in Release and under AddressSanitizer plus
-  UndefinedBehaviorSanitizer. Apple leak detection is unsupported, so only
-  `detect_leaks` was disabled; ASan/UBSan stayed active.
-- The independent Python evaluator passed 60 mixed position cases and 72
-  scenario cells, four invalid-position cases, one invalid post-shock case,
-  exact aggregation, expiry behavior, and concurrent replay.
-- The full FAST selection produced 89 passes, one existing RNG skip, and the
-  same two locked SSVI hedge failures. Those one-use tests reject any changed
-  `CMakeLists.txt`; the consumed hedge contract was not altered or reopened.
-- The data-policy guard passed. No WRDS query, raw data, simulation, or cloud
-  work was needed to establish the deterministic v0.4.0 product evidence.
-- The exact local wheel SHA-256 is
-  `bfc005727c385f8c7978e670cc0de6295f7540746040dbd1c92771602a6760d1`;
-  the build-complete sdist SHA-256 is
-  `ae4d41b9a3b283a7a401ca169f6702a9de5ea6ee9774433c499876b934296a3c`.
-  Those hashes cover the original macOS arm64 evaluator build. The GitHub
-  release's `release-manifest.json` separately binds every cross-platform wheel
-  and source distribution to the public tag commit. PyPI is not claimed.
-
-## Limitations
-
-- The engine is Black-Scholes European vanilla risk, not volatility-surface or
-  model-risk dynamics.
-- Inputs use one spot per position; shared-underlier normalization/netting is a
-  caller concern in v0.4.0.
-- Scenario shocks are deterministic and user supplied. They have no
-  probability, correlation, forecast, VaR, hedge, or economic-optimality claim.
-- Detailed attribution is intentionally materialized as a dense matrix; large
-  users should prefer aggregate-only mode or chunk scenarios.
-- Early exercise, barriers, path dependence, counterparty exposure, and XVA are
-  outside this first portfolio contract.
+The portfolio API covers European calls and puts with user-supplied shocks.
+It assigns no probabilities and models neither surface dynamics nor
+early exercise. A scenario result alone gives no evidence of forecast
+accuracy or hedging performance.

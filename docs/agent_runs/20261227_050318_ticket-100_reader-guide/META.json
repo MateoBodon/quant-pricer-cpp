@@ -1,0 +1,20 @@
+{
+  "run_name": "20261227_050318_ticket-100_reader-guide",
+  "ticket_id": "ticket-100",
+  "git_sha_before": "fd52fa42d2c198630743f16e3406598610ee8f29",
+  "git_sha_after": null,
+  "branch_name": "codex/ticket-100-deterministic-greeks",
+  "status": "documentation for the source correction",
+  "host_os": "macOS arm64",
+  "recorded_at_utc": "2026-12-27T05:04:40.964105+00:00",
+  "tools": {
+    "python": "3.12.2",
+    "numpy": "2.5.5",
+    "doxygen": "1.15.0",
+    "writing_and_tests": "OpenAI Codex"
+  },
+  "examples": {
+    "docs/images/forward-boundary.svg": "f39ebccc45f205299c475447aaf44e23f95682f2fae04bc070978b1384ec6537",
+    "docs/images/zero-volatility.html": "c2c1a1632e7d6edc016fd50122dd1455918a6b585aeb8c1b8aa2187031190a1d"
+  }
+}

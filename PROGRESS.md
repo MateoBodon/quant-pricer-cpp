@@ -9,6 +9,8 @@ patch. The revision adds large-input tests in C++ and the installed wheel.
 The positive-volatility evaluator and published artifacts remain unchanged.
 [Verification](docs/agent_runs/20261227_040042_ticket-100_deterministic-greeks/RESULTS.md).
 
+The [reader guide](docs/product/DETERMINISTIC_GREEKS.md) follows one call from price to delta. The clean build, example and [browser checks](docs/agent_runs/20261227_050318_ticket-100_reader-guide/TESTS.md) cover the corrected source on this branch.
+
 ## 2026-01-26
 Normalized tracking policy: moved local-only ignores into `.gitignore`, cleared `.git/info/exclude`, ensured scaffold dirs/READMEs, tracked missing agent run logs, and untracked zip bundles from the index. Run log: `docs/agent_runs/20260126_192914_ticket-00_tracking-policy-normalization/`.
 gpt-bundle now outputs to `artifacts/_local/gpt_bundles/` and supports dirty-tree-safe bundling via stash wrapper with `--no-stash` override; docs note added for the scratch bundle path.

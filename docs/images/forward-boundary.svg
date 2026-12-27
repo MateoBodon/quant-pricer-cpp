@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 676 336" role="img" aria-labelledby="title desc">
+  <title id="title">The call starts to gain value below the strike</title>
+  <desc id="desc">At zero volatility, strike 100, rate 5%, dividend yield 1% and one year remaining, the exercise boundary is spot 96.078944. Price is zero below it. From there, price rises by 0.990050 per unit of spot. At spot 98, price is 1.901941.</desc>
+  <!-- x = 48 + 72 (S - 94), y = 248 - 34 max(S exp(-0.01) - 100 exp(-0.05), 0). -->
+  <rect width="676" height="336" fill="#f8f7f3" rx="12"/>
+  <g font-family="system-ui, sans-serif" font-size="19" fill="#163738">
+    <rect x="197.684" width="282.316" y="44" height="204" fill="#def0e9"/>
+    <g stroke="#c4d0cc">
+      <path d="M48 44H624M48 112H624M48 180H624M48 248H624"/>
+    </g>
+    <g text-anchor="end" fill="#475f60">
+      <text x="34" y="51">6</text><text x="34" y="119">4</text>
+      <text x="34" y="187">2</text><text x="34" y="255">0</text>
+    </g>
+    <text x="48" y="29" font-weight="600">Call price</text>
+    <g stroke-width="1.7" stroke-dasharray="5 5" fill="none">
+      <path d="M197.684 44V248" stroke="#007064"/>
+      <path d="M480 44V248" stroke="#526969"/>
+      <path d="M336 183.334V248" stroke="#ad451d"/>
+    </g>
+    <path d="M48 248H197.684L624 48.687" fill="none" stroke="#00695f" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M244 140H302L336 183.334" fill="none" stroke="#ac411c" stroke-width="2"/>
+    <circle cx="336" cy="183.334" r="7" fill="#ac411c" stroke="#fff" stroke-width="2"/>
+    <rect x="72" y="65" width="195" height="92" rx="6" fill="#fcfcfa" stroke="#c4d0cc"/>
+    <text x="87" y="91" font-weight="700" fill="#983914">At spot 98</text>
+    <text x="87" y="118">Price 1.90194</text><text x="87" y="144">Slope 0.99005</text>
+    <g text-anchor="middle">
+      <text x="48" y="278">94</text><text x="197.684" y="278" fill="#00695f" font-weight="700">96.08</text>
+      <text x="336" y="278" fill="#983914" font-weight="700">98</text>
+      <text x="480" y="278">100</text><text x="624" y="278">102</text>
+      <text x="197.684" y="308" fill="#00695f">Boundary</text>
+      <text x="480" y="308">Strike</text><text x="624" y="308" font-weight="600">Spot</text>
+    </g>
+  </g>
+</svg>
