@@ -86,7 +86,12 @@ inline double put_price(const Params& p) {
 }
 
 /// Greeks (per 1.0 change in inputs; vega per 1.0 vol unit).
-/// All Greeks returned are present-value sensitivities.
+/// All Greeks returned are present-value sensitivities. Theta is calendar
+/// decay (minus the derivative in remaining time). At zero volatility and
+/// positive time, exercise is determined by the forward. At exact forward
+/// equality delta, theta and rho use midpoint slopes, vega is the right
+/// derivative and gamma returns zero by convention (no finite derivative).
+/// At expiry only intrinsic delta survives, with midpoint slopes at S=K.
 double delta_call(double S, double K, double r, double q, double sigma, double T);
 double delta_put(double S, double K, double r, double q, double sigma, double T);
 double gamma(double S, double K, double r, double q, double sigma, double T);

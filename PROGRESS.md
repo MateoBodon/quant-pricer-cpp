@@ -1,5 +1,14 @@
 # Progress Log
 
+## 2026-12-27
+
+[ticket-100](docs/tickets/ticket-100_deterministic-greeks.md) corrects deterministic
+Greeks and tail cancellation. A new cash-flow regression covers 480 synthetic
+positions. Independent review caught an intermediate overflow in the first
+patch. The revision adds large-input tests in C++ and the installed wheel.
+The positive-volatility evaluator and published artifacts remain unchanged.
+[Verification](docs/agent_runs/20261227_040042_ticket-100_deterministic-greeks/RESULTS.md).
+
 ## 2026-01-26
 Normalized tracking policy: moved local-only ignores into `.gitignore`, cleared `.git/info/exclude`, ensured scaffold dirs/READMEs, tracked missing agent run logs, and untracked zip bundles from the index. Run log: `docs/agent_runs/20260126_192914_ticket-00_tracking-policy-normalization/`.
 gpt-bundle now outputs to `artifacts/_local/gpt_bundles/` and supports dirty-tree-safe bundling via stash wrapper with `--no-stash` override; docs note added for the scratch bundle path.

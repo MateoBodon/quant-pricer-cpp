@@ -46,6 +46,18 @@ Position sensitivities are quantity-weighted except `price`. Vega is per 1.0
 absolute volatility and theta is the analytic Black-Scholes calendar-time
 sensitivity already used by the library.
 
+**Zero volatility in the source tree after v0.4.0.** Before expiry, exercise
+depends on the forward `F = S exp((r-q)T)`. A call with `F > K` has delta
+`exp(-qT)`, calendar theta `q S exp(-qT) - r K exp(-rT)` and rho
+`T K exp(-rT)`. An exercised put uses the opposite signs. An unexercised
+option has zero sensitivities away from the boundary.
+
+At exact floating-point equality `F = K`, delta, theta and rho take the
+midpoint of the one-sided slopes. Vega takes its right derivative
+`S exp(-qT) sqrt(T / (2 pi))`. Gamma is undefined at the kink and the API
+returns zero by convention. At expiry, intrinsic delta takes precedence
+(including ±0.5 for a tie) and all other Greeks return zero.
+
 A scenario matrix has five columns:
 
 `spot_return, volatility_shift, rate_shift, dividend_shift, time_elapsed`

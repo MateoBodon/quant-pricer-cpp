@@ -15,6 +15,15 @@ commands:
 
 # Current Results
 
+## Unreleased regression checks
+
+The [deterministic Greek regression](../docs/agent_runs/20261227_040042_ticket-100_deterministic-greeks/RESULTS.md)
+compares a source build of v0.4.0 and the candidate on exactly the same inputs.
+Away from the exercise boundary, 248 of 448 positions failed at least one
+check before the fix and none failed afterward. The other 32 rows exercise
+explicit boundary conventions. This diagnostic leaves the historical metrics
+snapshot below unchanged.
+
 ## Metrics snapshot (latest committed)
 Source: `docs/artifacts/metrics_summary.md` (generated at **2026-01-25T21:13:43.226947+00:00**).
 Results commit SHA: `653b9e8e07364e5c682dabed5bae856a850c1136`.

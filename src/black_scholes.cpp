@@ -2,6 +2,53 @@
 #include <algorithm>
 
 namespace quant::bs {
+namespace {
+
+// Match the deterministic price's exercise condition. At the kink take the
+// midpoint of the one-sided slopes, also the positive-volatility limit.
+double exercise_weight(double S, double K, double r, double q, double T, bool call) {
+    const double forward = S * std::exp((r - q) * T);
+    if (forward == K) {
+        return call ? 0.5 : -0.5;
+    }
+    return call ? (forward > K ? 1.0 : 0.0) : (forward < K ? -1.0 : 0.0);
+}
+
+double deterministic_delta(double S, double K, double r, double q, double T, bool call) {
+    const double weight = exercise_weight(S, K, r, q, T, call);
+    return weight == 0.0 ? 0.0 : weight * std::exp(-q * T);
+}
+
+double deterministic_theta(double S, double K, double r, double q, double T, bool call) {
+    const double weight = exercise_weight(S, K, r, q, T, call);
+    if (weight == 0.0) {
+        return 0.0;
+    }
+    // Calendar time increases as time to expiry decreases. Discount first:
+    // q*S and r*K can overflow even when both discounted terms are finite.
+    if (q == r) {
+        return weight * ((S - K) * std::exp(-r * T)) * r;
+    }
+    const double strike_pv = K * std::exp(-r * T);
+    if (std::abs(weight) == 0.5) {
+        // At the forward strike the two discounted legs are equal.
+        return (weight * strike_pv) * (q - r);
+    }
+    const double spot_pv = S * std::exp(-q * T);
+    return weight * (q * spot_pv - r * strike_pv);
+}
+
+double deterministic_rho(double S, double K, double r, double q, double T, bool call) {
+    const double weight = exercise_weight(S, K, r, q, T, call);
+    if (weight == 0.0) {
+        return 0.0;
+    }
+    // Discount and apply the midpoint weight before scaling by maturity.
+    const double strike_pv = K * std::exp(-r * T);
+    return (weight * strike_pv) * T;
+}
+
+} // namespace
 
 double call_price(double S, double K, double r, double q, double sigma, double T) {
     if (T <= 0.0) {
@@ -37,19 +84,26 @@ double put_price(double S, double K, double r, double q, double sigma, double T)
 }
 
 double delta_call(double S, double K, double r, double q, double sigma, double T) {
-    if (T <= 0.0 || sigma <= 0.0) {
+    if (T <= 0.0) {
         return S > K ? 1.0 : (S < K ? 0.0 : 0.5);
+    }
+    if (sigma <= 0.0) {
+        return deterministic_delta(S, K, r, q, T, true);
     }
     const double d1v = d1(S, K, r, q, sigma, T);
     return std::exp(-q * T) * normal_cdf(d1v);
 }
 
 double delta_put(double S, double K, double r, double q, double sigma, double T) {
-    if (T <= 0.0 || sigma <= 0.0) {
+    if (T <= 0.0) {
         return S < K ? -1.0 : (S > K ? 0.0 : -0.5);
     }
+    if (sigma <= 0.0) {
+        return deterministic_delta(S, K, r, q, T, false);
+    }
     const double d1v = d1(S, K, r, q, sigma, T);
-    return std::exp(-q * T) * (normal_cdf(d1v) - 1.0);
+    // Avoid subtracting two numbers that round to one in the upper tail.
+    return -std::exp(-q * T) * normal_cdf(-d1v);
 }
 
 double gamma(double S, double K, double r, double q, double sigma, double T) {
@@ -61,8 +115,12 @@ double gamma(double S, double K, double r, double q, double sigma, double T) {
 }
 
 double vega(double S, double K, double r, double q, double sigma, double T) {
-    if (T <= 0.0 || sigma <= 0.0) {
+    if (T <= 0.0 || sigma < 0.0) {
         return 0.0;
+    }
+    if (sigma == 0.0) {
+        // Right derivative at zero volatility, nonzero only at the forward strike.
+        return S * std::exp((r - q) * T) == K ? S * std::exp(-q * T) * normal_pdf(0.0) * std::sqrt(T) : 0.0;
     }
     const double d1v = d1(S, K, r, q, sigma, T);
     return S * std::exp(-q * T) * normal_pdf(d1v) * std::sqrt(T);
@@ -74,14 +132,7 @@ double theta_call(double S, double K, double r, double q, double sigma, double T
         return 0.0;
     }
     if (sigma <= 0.0) {
-        // Deterministic case: derivative of discounted forward payoff
-        // Approximate with analytical simplification: theta dominated by carry and discount
-        const double forward = S * std::exp((r - q) * T);
-        const double df_r = std::exp(-r * T);
-        const double itm = forward > K ? 1.0 : 0.0;
-        // d/dT [df_r * (forward-K)_+] = df_r*((r-q)S*exp((r-q)T)*itm - r*(forward-K)_+)
-        const double payoff = std::max(0.0, forward - K);
-        return df_r * ((r - q) * forward * itm - r * payoff);
+        return deterministic_theta(S, K, r, q, T, true);
     }
     const double d1v = d1(S, K, r, q, sigma, T);
     const double d2v = d2(d1v, sigma, T);
@@ -98,11 +149,7 @@ double theta_put(double S, double K, double r, double q, double sigma, double T)
         return 0.0;
     }
     if (sigma <= 0.0) {
-        const double forward = S * std::exp((r - q) * T);
-        const double df_r = std::exp(-r * T);
-        const double itm = forward < K ? 1.0 : 0.0;
-        const double payoff = std::max(0.0, K - forward);
-        return df_r * (-(r - q) * forward * itm - r * payoff);
+        return deterministic_theta(S, K, r, q, T, false);
     }
     const double d1v = d1(S, K, r, q, sigma, T);
     const double d2v = d2(d1v, sigma, T);
@@ -119,13 +166,7 @@ double rho_call(double S, double K, double r, double q, double sigma, double T) 
         return 0.0;
     }
     if (sigma <= 0.0) {
-        const double forward = S * std::exp((r - q) * T);
-        const double df_r = std::exp(-r * T);
-        const double payoff = std::max(0.0, forward - K);
-        // d/dr [df_r * payoff] = -T*df_r*payoff + df_r * d(payoff)/dr
-        // d(payoff)/dr = T*forward*itm, itm = 1 if forward>K
-        const double itm = forward > K ? 1.0 : 0.0;
-        return -T * df_r * payoff + df_r * (T * forward * itm);
+        return deterministic_rho(S, K, r, q, T, true);
     }
     const double d1v = d1(S, K, r, q, sigma, T);
     const double d2v = d2(d1v, sigma, T);
@@ -138,11 +179,7 @@ double rho_put(double S, double K, double r, double q, double sigma, double T) {
         return 0.0;
     }
     if (sigma <= 0.0) {
-        const double forward = S * std::exp((r - q) * T);
-        const double df_r = std::exp(-r * T);
-        const double payoff = std::max(0.0, K - forward);
-        const double itm = forward < K ? 1.0 : 0.0;
-        return -T * df_r * payoff - df_r * (T * forward * itm);
+        return deterministic_rho(S, K, r, q, T, false);
     }
     const double d1v = d1(S, K, r, q, sigma, T);
     const double d2v = d2(d1v, sigma, T);

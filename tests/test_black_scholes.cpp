@@ -88,3 +88,73 @@ TEST(BlackScholes, ImpliedVolCallPut) {
     EXPECT_NEAR(ivc, sigma, 1e-6);
     EXPECT_NEAR(ivp, sigma, 1e-6);
 }
+
+TEST(BlackScholesGreeks, DeterministicExerciseFollowsForwardAndCalendar) {
+    // Spot and forward lie on opposite sides of the strike in both cases.
+    for (const double r : {-0.03, 0.05}) {
+        constexpr double K = 100, q = 0.01, T = 1;
+        const double S = r > q ? 98 : 102;
+        const double discount = std::exp(-q * T);
+        const double strike_pv = K * std::exp(-r * T);
+        const double dc = delta_call(S, K, r, q, 0, T);
+        const double dp = delta_put(S, K, r, q, 0, T);
+        const double tc = theta_call(S, K, r, q, 0, T);
+        const double tp = theta_put(S, K, r, q, 0, T);
+        EXPECT_DOUBLE_EQ(dc, r > q ? discount : 0);
+        EXPECT_DOUBLE_EQ(dp, r < q ? -discount : 0);
+        EXPECT_NEAR(tc - tp, q * S * discount - r * strike_pv, 1e-12);
+        EXPECT_NEAR(rho_call(S, K, r, q, 0, T) - rho_put(S, K, r, q, 0, T), T * strike_pv, 1e-12);
+        EXPECT_NEAR(tc, theta_call(S, K, r, q, 1e-6, T), 1e-12);
+        EXPECT_NEAR(tp, theta_put(S, K, r, q, 1e-6, T), 1e-12);
+    }
+}
+
+TEST(BlackScholesGreeks, ZeroVolatilityKinkAndExpiryUseDifferentConventions) {
+    constexpr double S = 100, r = 0.03, T = 2;
+    const double half_discount = 0.5 * std::exp(-r * T);
+    EXPECT_DOUBLE_EQ(delta_call(S, S, r, r, 0, T), half_discount);
+    EXPECT_DOUBLE_EQ(delta_put(S, S, r, r, 0, T), -half_discount);
+    EXPECT_DOUBLE_EQ(rho_call(S, S, r, r, 0, T), S * T * half_discount);
+    EXPECT_DOUBLE_EQ(rho_put(S, S, r, r, 0, T), -S * T * half_discount);
+    EXPECT_DOUBLE_EQ(gamma(S, S, r, r, 0, T), 0.0);
+    constexpr double step = 1e-5;
+    EXPECT_NEAR(vega(S, S, r, r, 0, T), call_price(S, S, r, r, step, T) / step, 1e-7);
+    EXPECT_DOUBLE_EQ(delta_call(S, S, r, r, 0, 0), 0.5);
+    EXPECT_DOUBLE_EQ(delta_put(S, S, r, r, 0, 0), -0.5);
+    EXPECT_DOUBLE_EQ(vega(S, S, r, r, 0, 0), 0.0);
+    EXPECT_DOUBLE_EQ(theta_call(S, S, r, r, 0, 0), 0.0);
+    EXPECT_DOUBLE_EQ(rho_put(S, S, r, r, 0, 0), 0.0);
+}
+
+TEST(BlackScholesGreeks, DeterministicDiscountBeforeScaling) {
+    // K*T, r*K and q*S can overflow before discounting. Exercise and
+    // discount first, including when the position is out of the money.
+    constexpr double large = 1e308;
+    const double pv = large * std::exp(-6.0);
+    EXPECT_DOUBLE_EQ(theta_call(100, large, 2, 0, 0, 3), 0.0);
+    EXPECT_DOUBLE_EQ(rho_call(100, large, 2, 0, 0, 3), 0.0);
+    EXPECT_DOUBLE_EQ(theta_put(100, large, 2, 0, 0, 3), 2 * pv);
+    EXPECT_DOUBLE_EQ(rho_put(100, large, 2, 0, 0, 3), -3 * pv);
+    EXPECT_DOUBLE_EQ(theta_put(large, 100, 0, 2, 0, 3), 0.0);
+    EXPECT_DOUBLE_EQ(theta_call(large, 100, 0, 2, 0, 3), 2 * pv);
+
+    // The full slope overflows at the kink, but its midpoint fits.
+    EXPECT_DOUBLE_EQ(rho_call(large, large, 0, 0, 0, 3), 1.5e308);
+    EXPECT_DOUBLE_EQ(rho_put(large, large, 0, 0, 0, 3), -1.5e308);
+    // Equal carry cancels before scaling either side by a large rate.
+    const double spread_pv = (large - 9e307) * std::exp(-0.1);
+    EXPECT_DOUBLE_EQ(theta_call(large, 9e307, 10, 10, 0, 0.01), 10 * spread_pv);
+}
+
+TEST(BlackScholesGreeks, PutDeltaRetainsRepresentableTail) {
+    // Choose S so d1=x. Bound the small probability via Mills' inequalities,
+    // without evaluating the CDF or using an absolute tolerance near zero.
+    for (const double x : {9.0, 12.0, 20.0}) {
+        constexpr double vol = 0.2;
+        const double spot = std::exp(vol * (x - vol / 2));
+        const double probability = -delta_put(spot, 1, 0, 0, vol, 1);
+        const double density = normal_pdf(x);
+        EXPECT_GT(probability, density * x / (1 + x * x));
+        EXPECT_LT(probability, density / x);
+    }
+}
