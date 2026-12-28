@@ -9,6 +9,7 @@
   "status": "Local documentation checks completed",
   "release_artifacts_changed": false,
   "sha256": {
-    "docs/product/AMERICAN_EXERCISE.md": "f7b4d077969a5004de7da2d55bb3b961fee7b4f18e786f1385ef06bfcac6fa56"
-  }
+    "docs/product/AMERICAN_EXERCISE.md": "f3d0a4adad4d07bb239baf3cb88d97c3ff0421ab98f3032f3ce88d10cac88bfa"
+  },
+  "updated_at_utc": "2026-12-28T11:31:42+00:00"
 }

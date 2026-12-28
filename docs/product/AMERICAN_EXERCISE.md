@@ -114,10 +114,16 @@ The example uses a log grid, Neumann upper boundary and
 The American solver reads the stretch from `PsorParams`, independently
 of `grid.stretch`.
 
-| If any PSOR step misses tolerance | Behavior |
-| --- | --- |
-| [C++](https://github.com/MateoBodon/quant-pricer-cpp/blob/8b55b3e4f27e6aeac5667232a7e6b74dcc1c128b/include/quant/american.hpp) | `checked_price()` throws. Raw `price` holds the last iterate. |
-| [Python](https://github.com/MateoBodon/quant-pricer-cpp/blob/8b55b3e4f27e6aeac5667232a7e6b74dcc1c128b/python/pybind_module.cpp) | Reading `.price` raises `RuntimeError`. Diagnostics and `.last_iterate` remain available. |
-| [CLI](https://github.com/MateoBodon/quant-pricer-cpp/blob/8b55b3e4f27e6aeac5667232a7e6b74dcc1c128b/src/main.cpp) | Nonzero exit. Text gives an error without a price. JSON includes `"price": null`, `last_iterate` and `unconverged_steps`. |
+If any PSOR step misses the tolerance, the solver reports a failure.
+
+- In [C++](https://github.com/MateoBodon/quant-pricer-cpp/blob/8b55b3e4f27e6aeac5667232a7e6b74dcc1c128b/include/quant/american.hpp),
+  `checked_price()` throws. The raw `price` field holds the last iterate.
+- In [Python](https://github.com/MateoBodon/quant-pricer-cpp/blob/8b55b3e4f27e6aeac5667232a7e6b74dcc1c128b/python/pybind_module.cpp),
+  reading `.price` raises `RuntimeError`. You can still inspect
+  `.last_iterate` and the diagnostics.
+- The [CLI](https://github.com/MateoBodon/quant-pricer-cpp/blob/8b55b3e4f27e6aeac5667232a7e6b74dcc1c128b/src/main.cpp)
+  returns a nonzero exit code. JSON includes `"price": null`,
+  `last_iterate` and `unconverged_steps`. Text mode shows an error
+  and no price.
 
 Codex implemented and tested the exercise corrections.
