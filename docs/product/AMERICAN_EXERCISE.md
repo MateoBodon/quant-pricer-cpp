@@ -13,10 +13,10 @@ weight of 0.5 / 1.25 = 0.4.
 At expiry the possible stock prices are 25, 100 and 400. Their put
 payments are 100, 25 and 0. Work back one year.
 
-| After one year | Exercise | Wait until expiry | Decision |
-| --- | ---: | ---: | --- |
-| Stock at 50 | 75 | 0.4 × (100 + 25) = 50 | Exercise |
-| Stock at 200 | 0 | 0.4 × (25 + 0) = 10 | Wait |
+- If the stock falls to **50**, exercise for **75**. Waiting is worth
+  only 0.4 × (100 + 25) = 50.
+- If the stock rises to **200**, wait. Exercising pays 0 and waiting
+  is worth 0.4 × (25 + 0) = **10**.
 
 Waiting until expiry gives 0.4 × (50 + 10) = 24. Deciding next year
 after seeing the stock gives 0.4 × (75 + 10) = 34. The extra date adds
@@ -95,13 +95,14 @@ covers immediate exercise at every date. Waiting to expiry is optimal.
 The example uses this result to check projected successive
 over-relaxation (PSOR). For a one-year call at spot 95, strike 100,
 rate 5% and volatility 1%, the European value is **0.320935**. All three
-grids use 80 time steps. Errors use prices before rounding.
+grids use 80 time steps and differ in the number of spatial nodes.
+Each error is the PSOR price minus the European value before rounding.
 
-| Spatial nodes | PSOR price | Error vs. European |
-| ---: | ---: | ---: |
-| 81 | 0.419229 | +0.098294 |
-| 161 | 0.343955 | +0.023020 |
-| 321 | 0.327183 | +0.006249 |
+| Nodes | PSOR price (error) |
+| ---: | ---: |
+| 81 | 0.419229 (+0.098294) |
+| 161 | 0.343955 (+0.023020) |
+| 321 | 0.327183 (+0.006249) |
 
 All three grids meet the residual tolerance of 10⁻⁸. The coarsest
 still prices the call about 31% too high. `max_residual` records the worst remaining error in

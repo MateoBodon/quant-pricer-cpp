@@ -1,0 +1,14 @@
+{
+  "run_name": "20261228_111638_ticket-102_exercise-tables",
+  "ticket_id": "ticket-102",
+  "recorded_at_utc": "2026-12-28T11:22:11+00:00",
+  "git_sha_before": "11747992a06d6e7758dfb7e93f6aa4e6f064eaca",
+  "git_sha_after": null,
+  "branch_name": "codex/ticket-102-exercise-tables",
+  "author": "OpenAI Codex",
+  "status": "Local documentation checks completed",
+  "release_artifacts_changed": false,
+  "sha256": {
+    "docs/product/AMERICAN_EXERCISE.md": "f7b4d077969a5004de7da2d55bb3b961fee7b4f18e786f1385ef06bfcac6fa56"
+  }
+}
