@@ -22,10 +22,11 @@
     "tests/test_cli_fast.py": "53f392272463f2881e5c7da4a6e8c0ca0ec9d9ae0617f47e14fd0fc4cfcadfb8",
     "tests/test_python_american_fast.py": "364f0f1f0f4e6a1489a33f35121de0f69e1d98e9493c9c7c6fd6b43811734370",
     "CMakeLists.txt": "9a2e4c277258ca91bcb3708102b86b6e0922eb5846eb4ded8cfedcfbaa218c8d",
-    "python/examples/check_american_exercise.py": "a3f003f14bc165547eff2e3edb7c44d5ca51bfaf2cbb0586084a4926404df9e7"
+    "python/examples/check_american_exercise.py": "a3f003f14bc165547eff2e3edb7c44d5ca51bfaf2cbb0586084a4926404df9e7",
+    "scripts/generate_metrics_summary.py": "1d5778436b4dd18fa07b8d002b20f4dcdacfadb48187ca641215d3b4def366c0"
   },
   "implementation_commit": "8b55b3e4f27e6aeac5667232a7e6b74dcc1c128b",
-  "updated_at_utc": "2026-12-28T05:29:12+00:00",
+  "updated_at_utc": "2026-12-28T05:41:05+00:00",
   "current_tree_retirements": {
     "generated_coverage": 35,
     "regression_figures": 4,

@@ -54,6 +54,7 @@ python -m pip install ../packages/*.whl
 python -IB python/scripts/cibw_test_suite.py
 python -IB tests/test_python_american_fast.py -v
 python -IB python/examples/check_american_exercise.py
+ctest --test-dir build -R 'metrics_snapshot_fast|protocol_config_guard_fast' --output-on-failure -j 1
 doxygen Doxyfile
 ```
 

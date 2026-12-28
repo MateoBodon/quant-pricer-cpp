@@ -94,17 +94,17 @@ covers immediate exercise at every date. Waiting to expiry is optimal.
 
 The example uses this result to check projected successive
 over-relaxation (PSOR). For a one-year call at spot 95, strike 100,
-rate 5% and volatility 1%, the European value is **0.320935**. Holding
-time steps fixed at 80 gives the following comparison.
+rate 5% and volatility 1%, the European value is **0.320935**. All three
+grids use 80 time steps. Errors use prices before rounding.
 
-| Spatial nodes | PSOR price | Error versus European | Residual below 10⁻⁸ |
-| ---: | ---: | ---: | :---: |
-| 81 | 0.419229 | +0.098294 | Yes |
-| 161 | 0.343955 | +0.023020 | Yes |
-| 321 | 0.327183 | +0.006249 | Yes |
+| Spatial nodes | PSOR price | Error vs. European |
+| ---: | ---: | ---: |
+| 81 | 0.419229 | +0.098294 |
+| 161 | 0.343955 | +0.023020 |
+| 321 | 0.327183 | +0.006249 |
 
-Even the coarsest grid meets the iteration tolerance. Its price is
-about 31% too high. `max_residual` records the worst remaining error in
+All three grids meet the residual tolerance of 10⁻⁸. The coarsest
+still prices the call about 31% too high. `max_residual` records the worst remaining error in
 the grid equations across all time steps. To assess price accuracy,
 vary the spacing, time steps, domain width and boundary conditions.
 

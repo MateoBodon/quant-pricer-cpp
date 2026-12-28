@@ -49,3 +49,10 @@ The staged build excluded three top-level CSVs not needed for the checks.
 All tracked data inputs present in the isolated checkout passed the
 repository policy test. The source distribution excludes data, generated
 artifacts and coverage reports. No third-party data was obtained.
+
+The [first Windows run](https://github.com/MateoBodon/quant-pricer-cpp/actions/runs/52232329561/job/161522968560)
+failed on the pricing source after the metric comparison passed. The
+summary used native backslashes for paths within the repository. With
+the fix, the three source paths match in a local check using both
+Windows and POSIX path classes. The snapshot and protocol checks passed
+on macOS with the original path assertions and numerical tolerances.

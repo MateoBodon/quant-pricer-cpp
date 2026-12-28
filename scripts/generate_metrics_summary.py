@@ -124,7 +124,7 @@ def _safe_load_csv(path: Path) -> Tuple[pd.DataFrame | None, str | None]:
 
 def _rel_path(path: Path) -> str:
     try:
-        return str(path.resolve().relative_to(REPO_ROOT))
+        return path.resolve().relative_to(REPO_ROOT).as_posix()
     except Exception:
         return str(path)
 

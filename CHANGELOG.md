@@ -27,8 +27,9 @@
   for different units. The CLI keeps `gamma_pathwise` as the JSON key for
   the mixed gamma estimator. Correct the method labels in the reference.
 - Read the archived sample explicitly with `--frozen-regression`.
-  The regression readers require four unchanged inputs. Source packages
-  exclude data, generated calculations and coverage reports.
+  The regression readers require four unchanged inputs. Metrics reports
+  now use forward slashes for repository paths on every platform.
+  Source packages exclude data, generated calculations and coverage reports.
 - The API site now links to the current guides. Retire superseded plots
   and coverage pages from the current tree. The original release and its
   numerical receipts remain available.
