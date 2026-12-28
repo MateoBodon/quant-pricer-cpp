@@ -84,8 +84,8 @@ def main() -> None:
             "comparison_csv": "wrds_bs_heston_comparison.csv",
         }.items():
             value = inputs.get(key, "")
-            if not str(value).endswith(suffix):
-                raise AssertionError(f"Expected inputs.{key} to end with {suffix}")
+            if value != f"data/regression/wrds/{suffix}":
+                raise AssertionError(f"Wrong frozen path for inputs.{key}")
 
         metrics = payload.get("metrics", {})
         for section in ["pricing", "oos", "pnl", "comparison"]:

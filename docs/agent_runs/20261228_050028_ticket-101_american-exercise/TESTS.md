@@ -56,3 +56,11 @@ summary used native backslashes for paths within the repository. With
 the fix, the three source paths match in a local check using both
 Windows and POSIX path classes. The snapshot and protocol checks passed
 on macOS with the original path assertions and numerical tolerances.
+
+The first Windows run also found native separators in the export.
+The [next run](https://github.com/MateoBodon/quant-pricer-cpp/actions/runs/52233606969/job/161526952157)
+passed the snapshot and still failed on the export directory. The export
+now uses the same convention. The local path check covered the directory
+and all four inputs in both path styles. Absolute paths outside the
+repository kept their native separators. The snapshot, as-of, export
+and data policy checks passed locally.

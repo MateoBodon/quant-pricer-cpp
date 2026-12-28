@@ -16,8 +16,9 @@ uses the reported endpoints. Four frozen sample tables moved into
 [regression inputs](data/regression/README.md). Source distributions
 exclude data and generated reports. The original manifest and numerical
 records describe the earlier run. The Windows build caught a path
-separator mismatch in the snapshot. Repository links in the JSON now
-use forward slashes on every platform.
+separator mismatch in the snapshot and a separate export. Both now
+record repository paths with forward slashes. The export test checks
+the full path to each input.
 
 A [follow-up to ticket-100](docs/agent_runs/20261228_004910_ticket-100_boundary-review/RESULTS.md)
 handles an extreme theta cancellation, adds direct unequal-rate tie checks

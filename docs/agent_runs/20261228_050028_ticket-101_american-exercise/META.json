@@ -23,10 +23,12 @@
     "tests/test_python_american_fast.py": "364f0f1f0f4e6a1489a33f35121de0f69e1d98e9493c9c7c6fd6b43811734370",
     "CMakeLists.txt": "9a2e4c277258ca91bcb3708102b86b6e0922eb5846eb4ded8cfedcfbaa218c8d",
     "python/examples/check_american_exercise.py": "a3f003f14bc165547eff2e3edb7c44d5ca51bfaf2cbb0586084a4926404df9e7",
-    "scripts/generate_metrics_summary.py": "1d5778436b4dd18fa07b8d002b20f4dcdacfadb48187ca641215d3b4def366c0"
+    "scripts/generate_metrics_summary.py": "1d5778436b4dd18fa07b8d002b20f4dcdacfadb48187ca641215d3b4def366c0",
+    "tests/test_wrds_realdata_export_fast.py": "68212cd67309933e52e48bc2aead029ff400b0003b834f3f64ee36e10cc636d2",
+    "scripts/wrds_realdata_metrics_export.py": "5f7e19cc0c9b2e366cd4b151032ae716fdf1d6911855913684d28f28541ad98d"
   },
   "implementation_commit": "8b55b3e4f27e6aeac5667232a7e6b74dcc1c128b",
-  "updated_at_utc": "2026-12-28T05:41:05+00:00",
+  "updated_at_utc": "2026-12-28T05:47:38+00:00",
   "current_tree_retirements": {
     "generated_coverage": 35,
     "regression_figures": 4,
