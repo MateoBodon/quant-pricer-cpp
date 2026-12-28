@@ -1,4 +1,6 @@
 #include "quant/american.hpp"
+#include "american_lsmc.hpp"
+#include "quant/black_scholes.hpp"
 #include "quant/grid_utils.hpp"
 
 #include <algorithm>
@@ -6,15 +8,12 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <numeric>
 #include <random>
 #include <stdexcept>
 #include <vector>
 
 #include <pcg_random.hpp>
-
-#ifdef QUANT_HAS_OPENMP
-#include <omp.h>
-#endif
 
 using quant::OptionType;
 
@@ -37,17 +36,30 @@ SpaceGrid make_space_grid(const PsorParams& params) {
         gp.lower = 0.0;
         gp.upper =
             std::max(params.base.spot * params.grid.s_max_mult, params.base.strike * params.grid.s_max_mult);
-        if (!(gp.upper > gp.lower)) {
+        if (!std::isfinite(gp.upper) || !(gp.upper > gp.lower)) {
             throw std::invalid_argument("Invalid S_max for American grid");
         }
     } else {
-        gp.lower = std::max(1e-8, params.base.spot / params.grid.s_max_mult);
+        gp.lower = params.base.spot / params.grid.s_max_mult;
         gp.upper = params.base.spot * params.grid.s_max_mult;
-        if (!(gp.upper > gp.lower)) {
+        if (!(gp.lower > 0.0) || !std::isfinite(gp.lower) || !std::isfinite(gp.upper) ||
+            !(gp.lower < params.base.spot && params.base.spot < gp.upper)) {
             throw std::invalid_argument("Invalid log-space bounds for American grid");
         }
     }
-    return quant::grid_utils::build_space_grid(gp);
+    // Rounding in the stretch map or the log/exp round trip can collapse
+    // distinct nodes. Validate both the differencing and interpolation grids.
+    auto grid = quant::grid_utils::build_space_grid(gp);
+    for (std::size_t i = 0; i < grid.spot.size(); ++i) {
+        if (!std::isfinite(grid.spot[i]) || !std::isfinite(grid.coordinate[i]) ||
+            (gp.log_space && !(grid.spot[i] > 0.0)) ||
+            (i > 0 && !(grid.spot[i - 1] < grid.spot[i] && grid.coordinate[i - 1] < grid.coordinate[i]))) {
+            throw std::range_error("PSOR requires finite, strictly increasing grid nodes");
+        }
+    }
+    if (!(grid.spot.front() < params.base.spot && params.base.spot < grid.spot.back()))
+        throw std::range_error("PSOR grid must bracket the requested spot");
+    return grid;
 }
 
 double intrinsic_value(OptionType type, double strike, double S) {
@@ -57,62 +69,11 @@ double intrinsic_value(OptionType type, double strike, double S) {
     return std::max(0.0, strike - S);
 }
 
-void build_system(const PsorParams& params, const SpaceGrid& grid, const std::vector<double>& V_curr,
-                  double dt, double theta, double tau_next, OperatorWorkspace& op) {
-    const int M = params.grid.num_space;
-    if (static_cast<int>(grid.spot.size()) != M) {
-        throw std::invalid_argument("grid size mismatch for PSOR operator");
-    }
-
-    quant::grid_utils::DiffusionCoefficients coeffs{params.base.vol, params.base.rate, params.base.dividend,
-                                                    params.log_space};
-    quant::grid_utils::assemble_operator(grid, coeffs, dt, theta, V_curr, op);
-
-    quant::grid_utils::PayoffBoundaryParams boundary_params{params.base.type, params.base.strike,
-                                                            params.base.rate, params.base.dividend, tau_next};
-
-    const double lower_bc = quant::grid_utils::dirichlet_boundary(boundary_params, grid.spot.front(), true);
-    const double upper_bc = quant::grid_utils::dirichlet_boundary(boundary_params, grid.spot.back(), false);
-
-    op.diag[0] = 1.0;
-    op.rhs[0] = lower_bc;
-    if (M > 1) {
-        op.upper[0] = 0.0;
-    }
-
-    if (M > 1) {
-        if (params.upper_boundary == quant::pde::PdeParams::UpperBoundary::Dirichlet || !params.log_space) {
-            op.diag[M - 1] = 1.0;
-            op.lower[M - 2] = 0.0;
-            op.rhs[M - 1] = upper_bc;
-        } else {
-            const double dx = grid.coordinate.back() - grid.coordinate[static_cast<std::size_t>(M - 2)];
-            const double df_q = std::exp(-params.base.dividend * tau_next);
-            double dVdS = (params.base.type == OptionType::Call) ? df_q : 0.0;
-            double dUdx = grid.spot.back() * dVdS;
-            op.diag[M - 1] = 1.0;
-            op.lower[M - 2] = -1.0;
-            op.rhs[M - 1] = dx * dUdx;
-        }
-    }
-}
-
 double interpolate_price(const std::vector<double>& S, const std::vector<double>& V, double S0) {
-    const std::size_t M = S.size();
-    if (M == 0) {
-        return 0.0;
-    }
-    if (S0 <= S.front()) {
-        return V.front();
-    }
-    if (S0 >= S.back()) {
-        return V.back();
-    }
-    auto it = std::upper_bound(S.begin(), S.end(), S0);
-    std::size_t idx = static_cast<std::size_t>(std::distance(S.begin(), it));
-    if (idx == 0) {
-        return V.front();
-    }
+    const auto it = std::upper_bound(S.begin(), S.end(), S0);
+    if (it == S.begin() || it == S.end())
+        throw std::range_error("Cannot interpolate outside the PSOR grid");
+    const auto idx = static_cast<std::size_t>(std::distance(S.begin(), it));
     double S_lo = S[idx - 1];
     double S_hi = S[idx];
     double V_lo = V[idx - 1];
@@ -310,6 +271,13 @@ RegressionSolution solve_normal_equations(NormalEquations eq, double ridge_lambd
     }
 
     RegressionSolution result{};
+    for (int i = 0; i < 4; ++i) {
+        if (!std::isfinite(eq.atb[i]))
+            throw std::overflow_error("Nonfinite LSMC regression target");
+        for (double v : eq.ata[i])
+            if (!std::isfinite(v))
+                throw std::overflow_error("Nonfinite LSMC regression matrix");
+    }
     result.condition_number = compute_condition_number(eq.ata);
 
     double rhs[4];
@@ -320,6 +288,8 @@ RegressionSolution solve_normal_equations(NormalEquations eq, double ridge_lambd
     double beta_raw[4]{};
     if (solve_linear_system(eq.ata, rhs, beta_raw)) {
         for (int i = 0; i < 4; ++i) {
+            if (!std::isfinite(beta_raw[i]))
+                return result;
             result.beta[i] = beta_raw[i];
         }
         result.success = true;
@@ -331,44 +301,155 @@ RegressionSolution solve_normal_equations(NormalEquations eq, double ridge_lambd
 
 } // namespace
 
+void validate_contract(const Params& p) {
+    if (!(p.spot > 0 && p.strike > 0 && p.vol >= 0 && p.time >= 0) || !std::isfinite(p.spot) ||
+        !std::isfinite(p.strike) || !std::isfinite(p.vol) || !std::isfinite(p.time) ||
+        !std::isfinite(p.rate) || !std::isfinite(p.dividend) ||
+        (p.type != OptionType::Call && p.type != OptionType::Put)) {
+        throw std::invalid_argument("American pricing needs finite inputs, positive spot and strike, "
+                                    "a valid option type and nonnegative volatility and maturity");
+    }
+}
+
+double finite_value(double value) {
+    if (!std::isfinite(value))
+        throw std::overflow_error("American pricing exceeded the finite range");
+    return value;
+}
+
+double positive_value(double value) {
+    if (!(finite_value(value) > 0))
+        throw std::range_error("American pricing lost a positive step, spot or discount factor");
+    return value;
+}
+
+// At a finite endpoint the best fixed stopping date is attainable. It
+// approximates the full American value there. With constant coefficients
+// extending the horizon by dt adds just one new candidate to each maximum.
+double fixed_date_value(const Params& p, double spot, double tau) {
+    if (spot == 0)
+        return p.type == OptionType::Call ? 0.0
+                                          : finite_value(p.strike * positive_value(std::exp(-p.rate * tau)));
+    const quant::bs::Params contract{spot, p.strike, p.rate, p.dividend, p.vol, tau};
+    return finite_value(p.type == OptionType::Call ? quant::bs::call_price(contract)
+                                                   : quant::bs::put_price(contract));
+}
+
+// The obstacle problem requires V >= payoff, A V >= rhs and equality
+// in at least one of those inequalities at every node. A small iterate
+// change alone can be misleading, for example with very small relaxation.
+double obstacle_residual(const OperatorWorkspace& op, const std::vector<double>& values,
+                         const std::vector<double>& payoff) {
+    double residual = 0.0;
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        double gap = op.diag[i] * values[i] - op.rhs[i];
+        if (i > 0)
+            gap += op.lower[i - 1] * values[i - 1];
+        if (i + 1 < values.size())
+            gap += op.upper[i] * values[i + 1];
+        const double violation = std::min(values[i] - payoff[i], finite_value(gap));
+        residual = std::max(residual, std::abs(violation));
+    }
+    return residual;
+}
+
+struct KnownPath {
+    double value;
+    std::size_t date;
+};
+
+// Exercise is available only at the specified dates. A nested refinement
+// retains the old opportunities and can add a better interior one.
+KnownPath deterministic_wait(const Params& p, int steps) {
+    KnownPath best{0, static_cast<std::size_t>(steps)};
+    for (std::size_t j = 1; j <= static_cast<std::size_t>(steps); ++j) {
+        const double time = p.time * (static_cast<double>(j) / steps);
+        const double carry = (p.rate - p.dividend) * time;
+        const double discount = positive_value(std::exp(-p.rate * time));
+        double value;
+        if (std::abs(carry) < 0.5) {
+            // Near the strike, independently rounded discounted legs can be equal
+            // even when the carry leaves a small strictly positive payoff.
+            const double spread = std::fma(p.spot, std::expm1(carry), p.spot - p.strike);
+            const double payoff = p.type == OptionType::Call ? spread : -spread;
+            value = finite_value(discount * std::max(0.0, finite_value(payoff)));
+        } else {
+            const double spot = positive_value(p.spot * std::exp(-p.dividend * time));
+            const double strike = positive_value(p.strike * discount);
+            value = intrinsic_value(p.type, strike, spot);
+        }
+        if (value > best.value)
+            best = {value, j};
+    }
+    return best;
+}
+
+double deterministic_price(const Params& p, int steps) {
+    const double intrinsic = intrinsic_value(p.type, p.strike, p.spot);
+    if (p.time == 0)
+        return intrinsic;
+    return std::max(intrinsic, deterministic_wait(p, steps).value);
+}
+
 } // namespace
 
 double price_binomial_crr(const Params& p, int steps) {
-    if (steps <= 0) {
+    validate_contract(p);
+    if (steps <= 0)
         throw std::invalid_argument("Binomial steps must be positive");
-    }
-    const double dt = p.time / static_cast<double>(steps);
-    const double up = std::exp(p.vol * std::sqrt(dt));
-    const double down = 1.0 / up;
-    const double disc = std::exp(-p.rate * dt);
-    const double growth = std::exp((p.rate - p.dividend) * dt);
-    const double prob = (growth - down) / (up - down);
-    if (prob < 0.0 || prob > 1.0) {
-        throw std::runtime_error("Arbitrage detected in binomial parameters");
-    }
-    std::vector<double> prices(static_cast<std::size_t>(steps) + 1);
-    for (int i = 0; i <= steps; ++i) {
-        double ST = p.spot * std::pow(up, steps - i) * std::pow(down, i);
-        prices[i] = intrinsic_value(p.type, p.strike, ST);
-    }
-    for (int step = steps - 1; step >= 0; --step) {
-        for (int i = 0; i <= step; ++i) {
-            double cont = disc * (prob * prices[i] + (1.0 - prob) * prices[i + 1]);
-            double S_t = p.spot * std::pow(up, step - i) * std::pow(down, i);
-            double exer = intrinsic_value(p.type, p.strike, S_t);
-            prices[i] = std::max(cont, exer);
+    if (p.time == 0 || p.vol == 0)
+        return deterministic_price(p, steps);
+
+    const double dt = positive_value(p.time / steps);
+    const double h = positive_value(p.vol * std::sqrt(dt));
+    const double carry = finite_value((p.rate - p.dividend) * dt);
+    if (std::abs(carry) > h)
+        throw std::invalid_argument("Arbitrage detected in binomial parameters");
+    // Discount each branch before multiplying by the payoff. An interior
+    // up probability may underflow even when its state price is representable.
+    const double denom = std::expm1(-2 * h);
+    const double up =
+        carry == -h ? 0.0 : positive_value(std::exp(-p.dividend * dt - h) * (std::expm1(-carry - h) / denom));
+    const double down =
+        carry == h ? 0.0 : positive_value(std::exp(-p.rate * dt) * (std::expm1(carry - h) / denom));
+    const auto exercise = [&](std::size_t date, std::size_t downs) {
+        const double log_move = (static_cast<double>(date) - 2.0 * downs) * h;
+        if (std::abs(log_move) < 0.5) {
+            const double spread = finite_value(std::fma(p.spot, std::expm1(log_move), p.spot - p.strike));
+            return std::max(0.0, p.type == OptionType::Call ? spread : -spread);
+        }
+        return intrinsic_value(p.type, p.strike, positive_value(p.spot * std::exp(log_move)));
+    };
+    const auto n = static_cast<std::size_t>(steps);
+    exercise(n, 0);
+    exercise(n, n);
+    std::vector<double> prices(n + 1);
+    for (std::size_t i = 0; i <= n; ++i)
+        prices[i] = exercise(n, i);
+    for (std::size_t step = n; step-- > 0;) {
+        for (std::size_t i = 0; i <= step; ++i) {
+            const double cont = up * prices[i] + down * prices[i + 1];
+            prices[i] = std::max(finite_value(cont), exercise(step, i));
         }
     }
     return prices[0];
 }
 
 PsorResult price_psor(const PsorParams& params) {
-    if (params.grid.num_time <= 0 || params.base.time <= 0.0) {
-        throw std::invalid_argument("PSOR grid requires positive time steps and maturity");
-    }
+    validate_contract(params.base);
+    if (params.grid.num_time < 1 || params.grid.num_space < 3 || !std::isfinite(params.grid.s_max_mult) ||
+        params.grid.s_max_mult <= 1 || !std::isfinite(params.stretch) || params.stretch < 0 ||
+        !std::isfinite(params.tolerance) || params.tolerance <= 0 || params.max_iterations <= 0 ||
+        !std::isfinite(params.omega))
+        throw std::invalid_argument("Invalid PSOR grid or solver parameters");
+    using Boundary = quant::pde::PdeParams::UpperBoundary;
+    if (params.upper_boundary != Boundary::Neumann && params.upper_boundary != Boundary::Dirichlet)
+        throw std::invalid_argument("Unknown PSOR upper boundary");
     if (params.omega <= 0.0 || params.omega >= 2.0) {
         throw std::invalid_argument("PSOR omega must be in (0, 2)");
     }
+    if (params.base.time == 0 || params.base.vol == 0)
+        return {deterministic_price(params.base, params.grid.num_time), 0, 0};
     SpaceGrid grid = make_space_grid(params);
     const int M = params.grid.num_space;
     std::vector<double> V(M);
@@ -380,255 +461,337 @@ PsorResult price_psor(const PsorParams& params) {
 
     OperatorWorkspace op;
     const int N = params.grid.num_time;
-    const double dt = params.base.time / static_cast<double>(N);
+    const double dt = positive_value(params.base.time / static_cast<double>(N));
     const int rannacher_steps = params.use_rannacher ? std::min(2, N) : 0;
 
-    int total_iters = 0;
-    double final_residual = 0.0;
-
+    std::int64_t total_iters = 0;
+    double max_residual = 0.0;
+    int missed = 0;
+    const auto& p = params.base;
+    const bool neumann = params.upper_boundary == Boundary::Neumann;
+    const double spot_gap = positive_value(grid.spot.back() - grid.spot[M - 2]);
+    const quant::grid_utils::DiffusionCoefficients coeffs{p.vol, p.rate, p.dividend, params.log_space};
     for (int step = 0; step < N; ++step) {
         const double theta = (step < rannacher_steps) ? 1.0 : 0.5;
-        const double tau_next = params.base.time - static_cast<double>(step + 1) * dt;
-        build_system(params, grid, V, dt, theta, tau_next, op);
+        const double tau = p.time * (static_cast<double>(step + 1) / N);
+        quant::grid_utils::assemble_operator(grid, coeffs, dt, theta, V, op);
+        for (int i = 1; i < M - 1; ++i)
+            positive_value(op.diag[i]);
 
-        std::vector<double> next = V;
-        next.front() = op.rhs.front();
-        next.back() = op.rhs.back();
+        // V starts at expiry, so elapsed time to maturity grows from dt to T.
+        // Dirichlet endpoints retain the best earlier fixed-date value, including exercise now.
+        op.diag.front() = op.diag.back() = 1.0;
+        op.rhs.front() = std::max(V.front(), fixed_date_value(p, grid.spot.front(), tau));
+        if (neumann) {
+            // The call slope at infinity is 1 for q >= 0 and exp(-q*tau)
+            // for q < 0. Use the actual spot gap on either grid.
+            const double slope =
+                p.type == OptionType::Call ? std::exp(-std::min(0.0, p.dividend) * tau) : 0.0;
+            op.lower.back() = -1.0;
+            op.rhs.back() = finite_value(spot_gap * slope);
+        } else {
+            op.rhs.back() = std::max(V.back(), fixed_date_value(p, grid.spot.back(), tau));
+        }
 
+        // The upper equation is a difference for Neumann and a level for
+        // Dirichlet. Refresh it using the latest interior value every sweep.
+        auto upper = [&] {
+            return std::max(intrinsic.back(), finite_value(op.rhs.back() - op.lower.back() * V[M - 2]));
+        };
+        V.front() = op.rhs.front();
+        V.back() = upper();
         double residual = 0.0;
         for (int iter = 0; iter < params.max_iterations; ++iter) {
-            residual = 0.0;
-            const std::vector<double> prev = next;
+            ++total_iters;
             for (int i = 1; i < M - 1; ++i) {
-                const double diag = op.diag[i];
-                const double rhs = op.rhs[i];
-                const double lower = op.lower[i - 1];
-                const double upper = op.upper[i];
-                double estimate = (rhs - lower * next[i - 1] - upper * prev[i + 1]) / diag;
-                double new_val = (1.0 - params.omega) * next[i] + params.omega * estimate;
-                if (new_val < intrinsic[i]) {
-                    new_val = intrinsic[i];
-                }
-                residual = std::max(residual, std::abs(new_val - next[i]));
-                next[i] = new_val;
+                const double estimate =
+                    (op.rhs[i] - op.lower[i - 1] * V[i - 1] - op.upper[i] * V[i + 1]) / op.diag[i];
+                const double update = (1.0 - params.omega) * V[i] + params.omega * estimate;
+                V[i] = std::max(intrinsic[i], finite_value(update));
             }
-            if (residual < params.tolerance) {
-                total_iters += (iter + 1);
+            V.back() = upper();
+            residual = obstacle_residual(op, V, intrinsic);
+            if (residual < params.tolerance)
                 break;
-            }
-            if (iter == params.max_iterations - 1) {
-                total_iters += params.max_iterations;
-            }
         }
-        final_residual = residual;
-        V = std::move(next);
+        missed += residual >= params.tolerance;
+        max_residual = std::max(max_residual, residual);
     }
 
-    double price = interpolate_price(grid.spot, V, params.base.spot);
-    return PsorResult{price, total_iters, final_residual};
+    if (total_iters > std::numeric_limits<int>::max())
+        throw std::overflow_error("PSOR iteration count overflow");
+    const double price = finite_value(interpolate_price(grid.spot, V, params.base.spot));
+    return {price, static_cast<int>(total_iters), max_residual, missed == 0, missed};
+}
+
+double PsorResult::checked_price() const {
+    if (!converged)
+        throw std::runtime_error("PSOR did not meet the requested tolerance on " +
+                                 std::to_string(unconverged_steps) + " time step(s)");
+    return price;
+}
+
+namespace {
+
+constexpr double condition_limit = 1e12;
+
+std::size_t path_count(const LsmcParams& p) {
+    validate_contract(p.base);
+    if (p.num_steps < 1 || p.num_paths < 1 || !std::isfinite(p.ridge_lambda) || p.ridge_lambda < 0 ||
+        !std::isfinite(p.itm_moneyness_eps) || p.itm_moneyness_eps < 0)
+        throw std::invalid_argument("Expected positive LSMC counts and finite, nonnegative fit parameters");
+    const std::size_t copies = p.antithetic ? 2 : 1;
+    if (p.num_paths > std::numeric_limits<std::size_t>::max() / copies)
+        throw std::length_error("Too many LSMC paths");
+    return static_cast<std::size_t>(p.num_paths) * copies;
+}
+
+struct Moments {
+    std::size_t n{};
+    double mean{};
+    double m2{};
+    int exponent{};
+
+    void add(double value) {
+        const double delta = value - mean;
+        mean = finite_value(mean + delta / static_cast<double>(++n));
+        const double tail = value - mean;
+        if (tail == 0.0 || delta == 0.0)
+            return;
+        // Welford deviations share a power-of-two scale. Leave ordinary
+        // observations alone and rescale before an extreme square can vanish
+        // or overflow. The running mean remains in original currency units.
+        const double magnitude = std::abs(delta);
+        if (exponent != 0 || magnitude > 0x1p400 || magnitude < 0x1p-400) {
+            const int current = std::ilogb(magnitude);
+            if (m2 == 0.0 || current > exponent + 400) {
+                m2 = std::scalbn(m2, 2 * (exponent - current));
+                exponent = current;
+            }
+            m2 = finite_value(m2 + std::scalbn(delta, -exponent) * std::scalbn(tail, -exponent));
+        } else {
+            m2 = finite_value(m2 + delta * tail);
+        }
+    }
+
+    double error() const {
+        if (m2 == 0.0)
+            return 0.0;
+        const double error = std::sqrt(m2 / static_cast<double>(n - 1) / static_cast<double>(n));
+        return positive_value(std::scalbn(error, exponent));
+    }
+};
+
+struct Dynamics {
+    double drift, diffusion;
+
+    explicit Dynamics(const LsmcParams& p) {
+        const double dt = positive_value(p.base.time / p.num_steps);
+        diffusion = positive_value(p.base.vol * std::sqrt(dt));
+        drift = finite_value((p.base.rate - p.base.dividend - 0.5 * p.base.vol * p.base.vol) * dt);
+        if (p.base.spot * std::exp(drift + diffusion) == p.base.spot * std::exp(drift - diffusion))
+            throw std::range_error("LSMC cannot distinguish one-standard-deviation moves at this precision");
+    }
+
+    double next(double spot, double z) const {
+        return positive_value(spot * std::exp(drift + diffusion * z));
+    }
+};
+
+detail::Policy train(const LsmcParams& p, const Dynamics& motion, std::size_t count) {
+    const auto steps = static_cast<std::size_t>(p.num_steps);
+    if (count > std::vector<double>().max_size() / steps)
+        throw std::length_error("LSMC training matrix is too large");
+    std::vector<double> states(count * steps);
+    // Keep the original generator, draw order and normal transform for training.
+    pcg64 rng(p.seed);
+    std::normal_distribution<double> normal;
+    for (std::size_t t = 0; t < steps; ++t) {
+        auto* row = states.data() + t * count;
+        auto advance = [&](std::size_t i, double z) {
+            double previous = t == 0 ? p.base.spot : states[(t - 1) * count + i];
+            row[i] = motion.next(previous, z);
+        };
+        for (std::size_t i = 0; i < count;) {
+            const double z = normal(rng);
+            advance(i++, z);
+            if (p.antithetic)
+                advance(i++, -z);
+        }
+    }
+    return detail::fit_policy(p, states);
+}
+
+void evaluate(const LsmcParams& p, const Dynamics& motion, detail::Policy& policy) {
+    // A different PCG stream and a fresh distribution, including its normal cache.
+    pcg64 rng(p.seed, 1u);
+    std::normal_distribution<double> normal;
+    auto& diag = policy.diagnostics;
+    const auto steps = static_cast<std::size_t>(p.num_steps);
+    std::vector<double> discount(steps + 1, 1.0);
+    for (std::size_t t = 1; t <= steps; ++t) {
+        const double time = p.base.time * (static_cast<double>(t) / p.num_steps);
+        discount[t] = positive_value(std::exp(-p.base.rate * time));
+    }
+    diag.exercise_counts.assign(steps + 1, 0);
+    diag.evaluation_units = p.num_paths;
+    Moments wait;
+    for (std::size_t unit = 0; unit < p.num_paths; ++unit) {
+        double spot[2]{p.base.spot, p.base.spot};
+        double pv[2]{};
+        bool stopped[2]{};
+        for (std::size_t t = 1; t <= steps; ++t) {
+            // Continue consuming the full per-unit draw budget even after stopping.
+            const double z = normal(rng);
+            for (int leg = 0; leg < (p.antithetic ? 2 : 1); ++leg) {
+                if (stopped[leg])
+                    continue;
+                spot[leg] = motion.next(spot[leg], leg ? -z : z);
+                if (t == steps || policy.exercise(t, spot[leg])) {
+                    pv[leg] =
+                        finite_value(discount[t] * intrinsic_value(p.base.type, p.base.strike, spot[leg]));
+                    stopped[leg] = true;
+                    ++diag.exercise_counts[diag.exercise_now ? 0 : t];
+                }
+            }
+        }
+        wait.add(p.antithetic ? std::midpoint(pv[0], pv[1]) : pv[0]);
+    }
+    diag.wait_value = wait.mean;
+    diag.wait_std_error = wait.error();
+}
+
+} // namespace
+
+bool detail::Policy::exercise(std::size_t date, double spot) const {
+    if (!diagnostics.fit_used.at(date - 1))
+        return false;
+    const double payoff = intrinsic_value(contract.type, contract.strike, spot);
+    if (payoff <= 0)
+        return false;
+    const double x = spot / contract.strike - 1.0;
+    const auto& beta = coefficients[date - 1];
+    const double wait = beta[0] + beta[1] * x + beta[2] * x * x + beta[3] * x * x * x;
+    return finite_value(wait) <= payoff;
+}
+
+detail::Policy detail::fit_policy(const LsmcParams& p, std::span<const double> states) {
+    const auto count = path_count(p);
+    const auto steps = static_cast<std::size_t>(p.num_steps);
+    if (states.size() / steps != count || states.size() % steps != 0)
+        throw std::invalid_argument("Expected one complete row per exercise date");
+    Policy policy{p.base, std::vector<std::array<double, 4>>(steps - 1), {}};
+    auto& diag = policy.diagnostics;
+    diag.training_units = p.num_paths;
+    diag.antithetic = p.antithetic;
+    diag.itm_counts.resize(steps - 1);
+    diag.regression_counts.resize(steps - 1);
+    diag.condition_numbers.assign(steps - 1, std::numeric_limits<double>::infinity());
+    diag.fit_used.resize(steps - 1);
+    diag.fit_status.resize(steps - 1);
+    const double disc = positive_value(std::exp(-p.base.rate * (p.base.time / p.num_steps)));
+    std::vector<double> cash(count);
+    for (std::size_t i = 0; i < count; ++i)
+        cash[i] =
+            intrinsic_value(p.base.type, p.base.strike, positive_value(states[(steps - 1) * count + i]));
+
+    for (std::size_t t = steps - 1; t > 0; --t) {
+        const std::size_t k = t - 1;
+        auto row = states.subspan(k * count, count);
+        NormalEquations eq;
+        // Every path has one provisional future payoff. Stopping later cannot
+        // remove it from an earlier fit or prevent an earlier replacement.
+        for (std::size_t i = 0; i < count; ++i) {
+            cash[i] = finite_value(cash[i] * disc);
+            const double spot = positive_value(row[i]);
+            const bool itm = intrinsic_value(p.base.type, p.base.strike, spot) > 0;
+            const double x = finite_value(spot / p.base.strike - 1.0);
+            diag.itm_counts[k] += itm;
+            if (itm || std::abs(x) <= p.itm_moneyness_eps) {
+                eq.add(polynomial_features(x), cash[i]);
+                ++diag.regression_counts[k];
+            }
+        }
+        auto& status = diag.fit_status[k];
+        if (diag.itm_counts[k] < p.min_itm || diag.regression_counts[k] < 4) {
+            status = diag.itm_counts[k] < p.min_itm ? "too_few_itm" : "too_few_rows";
+            continue;
+        }
+        const auto fit = solve_normal_equations(eq, p.ridge_lambda);
+        if (fit.success && std::isfinite(fit.condition_number))
+            diag.condition_numbers[k] = fit.condition_number;
+        if (!fit.success || !std::isfinite(fit.condition_number) || fit.condition_number > condition_limit) {
+            status = !fit.success ? "singular" : "ill_conditioned";
+            continue;
+        }
+        status = "fitted";
+        diag.fit_used[k] = true;
+        policy.coefficients[k] = fit.beta;
+        for (std::size_t i = 0; i < count; ++i)
+            if (policy.exercise(t, row[i]))
+                cash[i] = intrinsic_value(p.base.type, p.base.strike, row[i]);
+    }
+    double mean = 0;
+    for (std::size_t i = 0; i < count; ++i)
+        mean += (finite_value(disc * cash[i]) - mean) / static_cast<double>(i + 1);
+    diag.training_continuation = finite_value(mean);
+    diag.exercise_now = intrinsic_value(p.base.type, p.base.strike, p.base.spot) > mean;
+    return policy;
 }
 
 LsmcResult price_lsmc(const LsmcParams& params) {
-    if (params.num_paths == 0 || params.num_steps <= 0) {
-        throw std::invalid_argument("LSMC requires positive paths and time steps");
+    const auto count = path_count(params);
+    const auto& base = params.base;
+    const double immediate = intrinsic_value(base.type, base.strike, base.spot);
+    if (base.vol == 0 || base.time == 0) {
+        LsmcDiagnostics d;
+        d.deterministic = true;
+        d.antithetic = params.antithetic;
+        const auto wait =
+            base.time == 0 ? KnownPath{immediate, 0} : deterministic_wait(base, params.num_steps);
+        d.training_continuation = d.wait_value = wait.value;
+        d.exercise_now = base.time == 0 || immediate > wait.value;
+        d.exercise_counts.assign(static_cast<std::size_t>(params.num_steps) + 1, 0);
+        d.exercise_counts[d.exercise_now ? 0 : wait.date] = 1;
+        return {d.exercise_now ? immediate : wait.value, 0.0, std::move(d)};
     }
-    if (params.ridge_lambda < 0.0) {
-        throw std::invalid_argument("LSMC ridge lambda must be non-negative");
-    }
-    if (params.itm_moneyness_eps < 0.0) {
-        throw std::invalid_argument("LSMC moneyness band must be non-negative");
-    }
-
-    const double dt = params.base.time / static_cast<double>(params.num_steps);
-    const double mu = params.base.rate - params.base.dividend;
-    const double disc = std::exp(-params.base.rate * dt);
-    const double drift = (mu - 0.5 * params.base.vol * params.base.vol) * dt;
-    const double vol_step = params.base.vol * std::sqrt(dt);
-
-    const std::size_t steps = static_cast<std::size_t>(params.num_steps);
-    const std::size_t base_paths = static_cast<std::size_t>(params.num_paths);
-    const bool use_antithetic = params.antithetic;
-    const std::size_t path_count = use_antithetic ? base_paths * 2 : base_paths;
-    if (path_count == 0) {
-        throw std::invalid_argument("LSMC requires at least one simulated path");
-    }
-
-    const std::size_t shock_cols = use_antithetic ? base_paths : path_count;
-    std::vector<double> spot_curr(path_count, params.base.spot);
-    std::vector<double> spot_next(path_count, params.base.spot);
-    std::vector<float> shocks(steps * shock_cols, 0.0f);
-
-    pcg64 rng(params.seed);
-    std::normal_distribution<double> normal(0.0, 1.0);
-
-    for (std::size_t step = 0; step < steps; ++step) {
-        float* row = shocks.data() + step * shock_cols;
-        if (!use_antithetic) {
-            for (std::size_t i = 0; i < path_count; ++i) {
-                double z = normal(rng);
-                row[i] = static_cast<float>(z);
-                spot_next[i] = spot_curr[i] * std::exp(drift + vol_step * z);
-            }
-        } else {
-            for (std::size_t pair = 0; pair < base_paths; ++pair) {
-                double z = normal(rng);
-                row[pair] = static_cast<float>(z);
-                std::size_t idx = pair * 2;
-                const double mult_plus = std::exp(drift + vol_step * z);
-                const double mult_minus = std::exp(drift - vol_step * z);
-                spot_next[idx] = spot_curr[idx] * mult_plus;
-                spot_next[idx + 1] = spot_curr[idx + 1] * mult_minus;
-            }
-        }
-        spot_curr.swap(spot_next);
-    }
-
-    std::vector<double> spot_tp1 = spot_curr;
-    std::vector<double> spot_t(path_count, params.base.spot);
-
-    std::vector<double> cashflow(path_count);
-    std::vector<char> exercised(path_count, 0);
-    const std::int64_t path_count_i = static_cast<std::int64_t>(path_count);
-    const std::int64_t base_paths_i = static_cast<std::int64_t>(base_paths);
-
-    for (std::int64_t i = 0; i < path_count_i; ++i) {
-        const std::size_t idx = static_cast<std::size_t>(i);
-        cashflow[idx] = intrinsic_value(params.base.type, params.base.strike, spot_tp1[idx]);
-    }
-
-    std::vector<std::size_t> itm_counts_rev;
-    std::vector<std::size_t> reg_counts_rev;
-    std::vector<double> cond_rev;
-    itm_counts_rev.reserve(steps > 1 ? steps - 1 : 0);
-    reg_counts_rev.reserve(itm_counts_rev.capacity());
-    cond_rev.reserve(itm_counts_rev.capacity());
-
-    for (int step = static_cast<int>(steps) - 1; step >= 1; --step) {
-#ifdef _OPENMP
-#pragma omp parallel for
-#endif
-        for (std::int64_t i = 0; i < path_count_i; ++i) {
-            cashflow[static_cast<std::size_t>(i)] *= disc;
-        }
-
-        float* row = shocks.data() + static_cast<std::size_t>(step) * shock_cols;
-        if (!use_antithetic) {
-            for (std::int64_t i = 0; i < path_count_i; ++i) {
-                const std::size_t idx = static_cast<std::size_t>(i);
-                double z = static_cast<double>(row[idx]);
-                const double step_mult = std::exp(drift + vol_step * z);
-                spot_t[idx] = spot_tp1[idx] / step_mult;
-            }
-        } else {
-            for (std::int64_t pair = 0; pair < base_paths_i; ++pair) {
-                const std::size_t pair_idx = static_cast<std::size_t>(pair);
-                double z = static_cast<double>(row[pair_idx]);
-                const double mult_plus = std::exp(drift + vol_step * z);
-                const double mult_minus = std::exp(drift - vol_step * z);
-                std::size_t idx = static_cast<std::size_t>(pair * 2);
-                spot_t[idx] = spot_tp1[idx] / mult_plus;
-                spot_t[idx + 1] = spot_tp1[idx + 1] / mult_minus;
-            }
-        }
-
-        NormalEquations eq;
-        std::size_t regression_samples = 0;
-        std::size_t itm_count = 0;
-
-        for (std::int64_t i = 0; i < path_count_i; ++i) {
-            const std::size_t idx = static_cast<std::size_t>(i);
-            if (exercised[idx]) {
-                continue;
-            }
-            const double S = spot_t[idx];
-            const double intrinsic = intrinsic_value(params.base.type, params.base.strike, S);
-            const double moneyness = S / params.base.strike - 1.0;
-            if (intrinsic > 0.0) {
-                ++itm_count;
-            }
-            if (intrinsic > 0.0 || std::abs(moneyness) <= params.itm_moneyness_eps) {
-                eq.add(polynomial_features(moneyness), cashflow[idx]);
-                ++regression_samples;
-            }
-        }
-
-        RegressionSolution solution{};
-        bool allow_exercise = itm_count >= params.min_itm && regression_samples >= 4;
-        if (allow_exercise) {
-            solution = solve_normal_equations(eq, params.ridge_lambda);
-            if (!solution.success || !std::isfinite(solution.condition_number) ||
-                solution.condition_number > 1.0e12) {
-                allow_exercise = false;
-            }
-        }
-
-        cond_rev.push_back(solution.success ? solution.condition_number
-                                            : std::numeric_limits<double>::infinity());
-        itm_counts_rev.push_back(itm_count);
-        reg_counts_rev.push_back(regression_samples);
-
-        if (allow_exercise && solution.success) {
-            const auto& beta = solution.beta;
-#ifdef _OPENMP
-#pragma omp parallel for
-#endif
-            for (std::int64_t i = 0; i < path_count_i; ++i) {
-                const std::size_t idx = static_cast<std::size_t>(i);
-                if (exercised[idx]) {
-                    continue;
-                }
-                const double S = spot_t[idx];
-                const double intrinsic = intrinsic_value(params.base.type, params.base.strike, S);
-                if (intrinsic <= 0.0) {
-                    continue;
-                }
-                const double x = S / params.base.strike - 1.0;
-                const double cont = beta[0] + beta[1] * x + beta[2] * x * x + beta[3] * x * x * x;
-                if (cont <= intrinsic) {
-                    cashflow[idx] = intrinsic;
-                    exercised[idx] = 1;
-                }
-            }
-        }
-
-        spot_tp1.swap(spot_t);
-    }
-
-    double sum = 0.0;
-    double sumsq = 0.0;
-    for (std::size_t i = 0; i < path_count; ++i) {
-        const double pv = disc * cashflow[i];
-        sum += pv;
-        sumsq += pv * pv;
-    }
-    const double mean = sum / static_cast<double>(path_count);
-    double variance = (sumsq / static_cast<double>(path_count)) - mean * mean;
-    variance = std::max(0.0, variance);
-    const double se = std::sqrt(variance / static_cast<double>(path_count));
-
-    std::reverse(itm_counts_rev.begin(), itm_counts_rev.end());
-    std::reverse(reg_counts_rev.begin(), reg_counts_rev.end());
-    std::reverse(cond_rev.begin(), cond_rev.end());
-
-    LsmcDiagnostics diagnostics{std::move(itm_counts_rev), std::move(reg_counts_rev), std::move(cond_rev)};
-    return LsmcResult{mean, se, std::move(diagnostics)};
+    if (params.num_paths < 2)
+        throw std::invalid_argument("LSMC requires two independent units to estimate sampling error");
+    const Dynamics motion(params);
+    auto policy = train(params, motion, count);
+    evaluate(params, motion, policy);
+    auto& d = policy.diagnostics;
+    return {d.exercise_now ? immediate : d.wait_value, d.exercise_now ? 0.0 : d.wait_std_error, std::move(d)};
 }
 
-} // namespace quant::american
-
-namespace quant::american {
-
 Greeks greeks_psor_bump(PsorParams params, double rel_bump) {
-    const double S0 = params.base.spot;
-    const double h = std::max(1e-6, std::abs(rel_bump) * std::max(1.0, S0));
-    params.base.spot = S0 + h;
-    const double up = price_psor(params).price;
-    params.base.spot = S0 - h;
-    const double dn = price_psor(params).price;
-    params.base.spot = S0;
-    const double mid = price_psor(params).price;
-    const double delta = (up - dn) / (2.0 * h);
-    const double gamma = (up - 2.0 * mid + dn) / (h * h);
+    validate_contract(params.base);
+    if (!(rel_bump > 0.0 && rel_bump < 1.0))
+        throw std::invalid_argument("Relative PSOR bump must be finite and strictly between zero and one");
+    const double spot = params.base.spot;
+    const double h = spot * rel_bump;
+    const double above = spot + h;
+    const double below = spot - h;
+    if (!(0.0 < below && below < spot && spot < above && std::isfinite(above)))
+        throw std::range_error("PSOR bump needs three distinct, finite, positive spots");
+
+    params.base.spot = above;
+    const double up = price_psor(params).checked_price();
+    params.base.spot = below;
+    const double dn = price_psor(params).checked_price();
+    params.base.spot = spot;
+    const double mid = price_psor(params).checked_price();
+
+    // Use the actual rounded gaps in the three-point quadratic. Taking
+    // differences of slopes avoids squaring a very small or large bump.
+    const double left = spot - below;
+    const double right = above - spot;
+    const double backward = finite_value((mid - dn) / left);
+    const double forward = finite_value((up - mid) / right);
+    const double delta = finite_value(std::lerp(backward, forward, left / (above - below)));
+    const double gamma = finite_value((forward - backward) / std::midpoint(left, right));
+    if (gamma == 0.0 && forward != backward)
+        throw std::range_error("PSOR gamma underflowed at this scale");
     return Greeks{delta, gamma};
 }
 

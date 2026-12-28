@@ -1,6 +1,7 @@
 /* Keep the generated API reference readable on phone-sized viewports. */
 @media screen and (max-width: 700px) {
-  #side-nav {
+  #side-nav,
+  #page-nav {
     display: none !important;
     width: 0 !important;
   }
@@ -138,6 +139,73 @@
   }
 
   #doc-content .textblock div.line {
+    font-size: 13px;
+  }
+}
+
+/* Let the reader guides choose body type, including Doxygen paragraph resets. */
+#doc-content .textblock p,
+#doc-content .textblock table.markdownTable {
+  font: inherit;
+}
+
+/* Avoid splitting numbers in narrow tables and words in wrapped examples. */
+#doc-content .textblock table.markdownTable {
+  overflow-wrap: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+#doc-content .textblock div.line {
+  word-break: normal;
+  overflow-wrap: anywhere;
+  padding-left: 1em;
+  text-indent: -1em;
+}
+
+/* Preserve the generated API lists. Wrap titles only in guide navigation. */
+#nav-tree .item:has(.label > a[href^="md_"], .label > a[href^="index.html#"], .label > a[href^="#autotoc"]),
+ul.page-outline .item {
+  display: flex;
+  height: auto;
+  white-space: normal;
+}
+
+#nav-tree .item > a:has(.arrow),
+ul.page-outline .item .arrow {
+  flex-shrink: 0;
+}
+
+@media screen and (max-width: 700px) {
+  /* A wide signature may scroll independently of its explanation. */
+  #doc-content .memitem {
+    display: block !important;
+  }
+
+  #doc-content .memproto,
+  #doc-content table.memberdecls {
+    display: block;
+    overflow-x: auto;
+  }
+
+  #doc-content .directory td.entry:has(> a[href^="md_"]) {
+    white-space: normal;
+    padding: 0;
+    width: 100%;
+  }
+
+  #doc-content .directory td.entry > a[href^="md_"] {
+    display: block;
+    padding: 0.65rem 0.5rem;
+  }
+
+  #doc-content .directory td.entry:has(> a[href^="md_"]) > span,
+  #doc-content .directory td.entry:has(> a[href^="md_"]) + td.desc:empty {
+    display: none !important;
+  }
+
+  #doc-content .textblock table.markdownTable th,
+  #doc-content .textblock table.markdownTable td {
+    padding: 0.42rem 0.3rem;
     font-size: 13px;
   }
 }

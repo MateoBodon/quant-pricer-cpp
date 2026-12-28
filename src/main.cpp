@@ -15,12 +15,18 @@
 #include "quant/version.hpp"
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <vector>
 
 #ifdef QUANT_HAS_OPENMP
@@ -112,52 +118,146 @@ void print_scalar(double value, bool json) {
 
 void print_psor(const quant::american::PsorResult& res, bool json) {
     if (json) {
-        std::cout << "{\"price\":" << res.price << ",\"iterations\":" << res.total_iterations
-                  << ",\"max_residual\":" << res.max_residual << "}\n";
+        std::cout << std::boolalpha << R"({"price":)";
+        if (res.converged)
+            std::cout << res.price;
+        else
+            std::cout << "null";
+        std::cout << R"(,"iterations":)" << res.total_iterations << R"(,"max_residual":)" << res.max_residual
+                  << R"(,"converged":)" << res.converged << R"(,"unconverged_steps":)"
+                  << res.unconverged_steps << R"(,"last_iterate":)" << res.price << "}\n";
     } else {
-        std::cout << res.price << " (iterations=" << res.total_iterations << ", residual=" << res.max_residual
-                  << ")\n";
+        std::cout << res.checked_price() << " (iterations=" << res.total_iterations
+                  << ", max residual=" << res.max_residual << ")\n";
     }
 }
 
 void print_lsmc(const quant::american::LsmcResult& res, bool json) {
+    const auto& d = res.diagnostics;
     if (json) {
-        std::cout << "{\"price\":" << res.price << ",\"std_error\":" << res.std_error;
-        const auto& diag = res.diagnostics;
-        auto emit_array = [](const auto& arr) {
-            std::cout << "[";
-            for (std::size_t i = 0; i < arr.size(); ++i) {
+        std::cout << std::boolalpha << "{\"price\":" << res.price << ",\"std_error\":" << res.std_error
+                  << ",\"exercise_now\":" << d.exercise_now << ",\"deterministic\":" << d.deterministic
+                  << ",\"training_units\":" << d.training_units
+                  << ",\"evaluation_units\":" << d.evaluation_units << ",\"antithetic\":" << d.antithetic
+                  << ",\"training_continuation\":" << d.training_continuation
+                  << ",\"wait_value\":" << d.wait_value << ",\"wait_std_error\":" << d.wait_std_error;
+        auto emit_array = [](const char* field, const auto& values) {
+            std::cout << ",\"" << field << "\":[";
+            for (std::size_t i = 0; i < values.size(); ++i) {
                 if (i)
                     std::cout << ",";
-                std::cout << arr[i];
+                using T = typename std::decay_t<decltype(values)>::value_type;
+                if constexpr (std::is_same_v<T, std::string>)
+                    std::cout << std::quoted(values[i]);
+                else if constexpr (std::is_same_v<T, double>) {
+                    if (std::isfinite(values[i]))
+                        std::cout << values[i];
+                    else
+                        std::cout << "null";
+                } else
+                    std::cout << values[i];
             }
             std::cout << "]";
         };
-        std::cout << ",\"itm_counts\":";
-        emit_array(diag.itm_counts);
-        std::cout << ",\"regression_counts\":";
-        emit_array(diag.regression_counts);
-        std::cout << ",\"condition_numbers\":";
-        emit_array(diag.condition_numbers);
+        emit_array("itm_counts", d.itm_counts);
+        emit_array("regression_counts", d.regression_counts);
+        emit_array("condition_numbers", d.condition_numbers);
+        emit_array("fit_used", d.fit_used);
+        emit_array("fit_status", d.fit_status);
+        emit_array("exercise_counts", d.exercise_counts);
         std::cout << "}\n";
     } else {
         std::cout << res.price << " (se=" << res.std_error;
-        if (!res.diagnostics.itm_counts.empty()) {
-            const auto& diag = res.diagnostics;
-            std::size_t max_itm = *std::max_element(diag.itm_counts.begin(), diag.itm_counts.end());
-            double max_cond = 0.0;
-            for (double c : diag.condition_numbers) {
-                if (std::isfinite(c)) {
+        if (!d.itm_counts.empty()) {
+            std::cout << ", max_itm=" << *std::max_element(d.itm_counts.begin(), d.itm_counts.end());
+            double max_cond = 0;
+            for (double c : d.condition_numbers)
+                if (std::isfinite(c))
                     max_cond = std::max(max_cond, c);
-                }
-            }
-            std::cout << ", max_itm=" << max_itm;
-            if (max_cond > 0.0) {
+            if (max_cond > 0)
                 std::cout << ", max_cond=" << max_cond;
-            }
         }
-        std::cout << ")\n";
+        std::cout << ", initial action=" << (d.exercise_now ? "exercise" : "wait")
+                  << ", evaluation units=" << d.evaluation_units << ", conditional on fitted policy"
+                  << ", skipped fits=" << std::count(d.fit_used.begin(), d.fit_used.end(), false) << ")\n";
     }
+}
+
+template <class T> T american_count(std::string_view s) {
+    T value{};
+    const auto* end = s.data() + s.size();
+    auto parsed = std::from_chars(s.data(), end, value);
+    if (parsed.ec != std::errc{} || parsed.ptr != end)
+        throw std::invalid_argument("Expected a whole number");
+    return value;
+}
+
+bool american_switch(std::string_view s) {
+    if (s != "0" && s != "1")
+        throw std::invalid_argument("Expected a 0 or 1 flag");
+    return s == "1";
+}
+
+double american_number(const char* s) {
+    char* end = nullptr;
+    errno = 0;
+    const double value = std::strtod(s, &end);
+    if (end == s || *end || errno == ERANGE || !std::isfinite(value))
+        throw std::invalid_argument("Expected a finite number");
+    return value;
+}
+
+int american_cli(int argc, char** argv) {
+    const bool json = std::string_view(argv[argc - 1]) == "--json";
+    if (json)
+        --argc;
+    if (argc < 11)
+        throw std::invalid_argument(
+            "american <binomial|psor|lsmc> <call|put> <S> <K> <r> <q> <sigma> <T> ... [--json]");
+    const std::string_view method = argv[2];
+    const quant::american::Params base{american_number(argv[4]), american_number(argv[5]),
+                                       american_number(argv[6]), american_number(argv[7]),
+                                       american_number(argv[8]), american_number(argv[9]),
+                                       parse_option(argv[3])};
+    std::cout << std::setprecision(std::numeric_limits<double>::max_digits10);
+    if (method == "binomial") {
+        if (argc != 11)
+            throw std::invalid_argument("Expected <steps> [--json]");
+        print_scalar(quant::american::price_binomial_crr(base, american_count<int>(argv[10])), json);
+    } else if (method == "psor") {
+        if (argc < 13 || argc > 19)
+            throw std::invalid_argument("Expected <M> <N> <SmaxMult> [logspace] [neumann] [stretch] [omega] "
+                                        "[max_iter] [tol] [--json]");
+        using Boundary = quant::pde::PdeParams::UpperBoundary;
+        quant::american::PsorParams p{
+            .base = base,
+            .grid = {american_count<int>(argv[10]), american_count<int>(argv[11]), american_number(argv[12])},
+            .log_space = argc <= 13 || american_switch(argv[13]),
+            .upper_boundary =
+                (argc <= 14 || american_switch(argv[14])) ? Boundary::Neumann : Boundary::Dirichlet,
+            .stretch = argc > 15 ? american_number(argv[15]) : 2.0,
+            .omega = argc > 16 ? american_number(argv[16]) : 1.5,
+            .max_iterations = argc > 17 ? american_count<int>(argv[17]) : 8000,
+            .tolerance = argc > 18 ? american_number(argv[18]) : 1e-8};
+        const auto result = quant::american::price_psor(p);
+        print_psor(result, json);
+        if (!result.converged) {
+            std::cerr << "PSOR failed to converge on " << result.unconverged_steps << " time step(s)\n";
+            return 1;
+        }
+    } else if (method == "lsmc") {
+        if (argc < 13 || argc > 14)
+            throw std::invalid_argument("Expected <paths> <steps> <seed> [antithetic:0|1] [--json]");
+        quant::american::LsmcParams p{.base = base,
+                                      .num_paths = american_count<std::uint64_t>(argv[10]),
+                                      .seed = american_count<std::uint64_t>(argv[12]),
+                                      .num_steps = american_count<int>(argv[11]),
+                                      .antithetic = argc == 14 && american_switch(argv[13])};
+        print_lsmc(quant::american::price_lsmc(p), json);
+    } else {
+        throw std::invalid_argument("Unknown American method");
+    }
+    return 0;
 }
 
 bool starts_with_dash(const char* arg) { return arg != nullptr && arg[0] == '-'; }
@@ -357,6 +457,7 @@ int main(int argc, char** argv) {
                 std::cout << ",";
                 emit_stat("gamma_lrm", greeks->gamma_lrm);
                 std::cout << ",";
+                // Keep the historical JSON key for readers of earlier releases.
                 emit_stat("gamma_pathwise", greeks->gamma_mixed);
                 std::cout << ",";
                 emit_stat("theta", greeks->theta);
@@ -380,7 +481,7 @@ int main(int argc, char** argv) {
                 print_stat("  Delta", greeks->delta);
                 print_stat("  Vega", greeks->vega);
                 print_stat("  Gamma (LR)", greeks->gamma_lrm);
-                print_stat("  Gamma (pathwise)", greeks->gamma_mixed);
+                print_stat("  Gamma (mixed)", greeks->gamma_mixed);
                 print_stat("  Theta", greeks->theta);
             }
         }
@@ -616,160 +717,12 @@ int main(int argc, char** argv) {
         std::cerr << "Unknown barrier method: " << method << "\n";
         return 1;
     } else if (engine == "american") {
-        if (argc < 3) {
-            std::cerr << "american <binomial|psor|lsmc> ...\n";
+        try {
+            return american_cli(argc, argv);
+        } catch (const std::exception& ex) {
+            std::cerr << ex.what() << "\n";
             return 1;
         }
-        std::string method = argv[2];
-        if (method == "binomial") {
-            if (argc < 11) {
-                std::cerr << "american binomial <call|put> <S> <K> <r> <q> <sigma> <T> <steps> [--json]\n";
-                return 1;
-            }
-            quant::OptionType opt;
-            try {
-                opt = parse_option(argv[3]);
-            } catch (const std::exception& ex) {
-                std::cerr << ex.what() << "\n";
-                return 1;
-            }
-            quant::american::Params base{.spot = std::atof(argv[4]),
-                                         .strike = std::atof(argv[5]),
-                                         .rate = std::atof(argv[6]),
-                                         .dividend = std::atof(argv[7]),
-                                         .vol = std::atof(argv[8]),
-                                         .time = std::atof(argv[9]),
-                                         .type = opt};
-            int steps = std::max(1, std::atoi(argv[10]));
-            bool json = false;
-            for (int idx = 11; idx < argc; ++idx) {
-                std::string flag = argv[idx];
-                if (flag == "--json") {
-                    json = true;
-                } else {
-                    std::cerr << "Unknown flag " << flag << "\n";
-                    return 1;
-                }
-            }
-            double price = quant::american::price_binomial_crr(base, steps);
-            print_scalar(price, json);
-            return 0;
-        }
-        if (method == "psor") {
-            if (argc < 15) {
-                std::cerr << "american psor <call|put> <S> <K> <r> <q> <sigma> <T> <M> <N> <SmaxMult> "
-                             "[logspace:0|1] [neumann:0|1] [stretch] [omega] [max_iter] [tol] [--json]\n";
-                return 1;
-            }
-            quant::OptionType opt;
-            try {
-                opt = parse_option(argv[3]);
-            } catch (const std::exception& ex) {
-                std::cerr << ex.what() << "\n";
-                return 1;
-            }
-            quant::american::PsorParams params{
-                .base = {.spot = std::atof(argv[4]),
-                         .strike = std::atof(argv[5]),
-                         .rate = std::atof(argv[6]),
-                         .dividend = std::atof(argv[7]),
-                         .vol = std::atof(argv[8]),
-                         .time = std::atof(argv[9]),
-                         .type = opt},
-                .grid = quant::pde::GridSpec{std::atoi(argv[10]), std::atoi(argv[11]), std::atof(argv[12])},
-                .log_space = true,
-                .upper_boundary = quant::pde::PdeParams::UpperBoundary::Neumann,
-                .stretch = 2.0,
-                .omega = 1.5,
-                .max_iterations = 8000,
-                .tolerance = 1e-8,
-                .use_rannacher = true};
-            int idx = 13;
-            if (argc > idx) {
-                params.log_space = std::atoi(argv[idx]) != 0;
-                ++idx;
-            }
-            if (argc > idx) {
-                params.upper_boundary = (std::atoi(argv[idx]) != 0)
-                                            ? quant::pde::PdeParams::UpperBoundary::Neumann
-                                            : quant::pde::PdeParams::UpperBoundary::Dirichlet;
-                ++idx;
-            }
-            if (argc > idx) {
-                params.stretch = std::max(0.0, std::atof(argv[idx]));
-                ++idx;
-            }
-            if (argc > idx) {
-                params.omega = std::atof(argv[idx]);
-                ++idx;
-            }
-            if (argc > idx) {
-                params.max_iterations = std::max(100, std::atoi(argv[idx]));
-                ++idx;
-            }
-            if (argc > idx) {
-                params.tolerance = std::atof(argv[idx]);
-                ++idx;
-            }
-            bool json = false;
-            for (int flag_idx = idx; flag_idx < argc; ++flag_idx) {
-                std::string flag = argv[flag_idx];
-                if (flag == "--json")
-                    json = true;
-                else {
-                    std::cerr << "Unknown flag " << flag << "\n";
-                    return 1;
-                }
-            }
-            auto res = quant::american::price_psor(params);
-            print_psor(res, json);
-            return 0;
-        }
-        if (method == "lsmc") {
-            if (argc < 12) {
-                std::cerr << "american lsmc <call|put> <S> <K> <r> <q> <sigma> <T> <paths> <steps> <seed> "
-                             "[antithetic:0|1] [--json]\n";
-                return 1;
-            }
-            quant::OptionType opt;
-            try {
-                opt = parse_option(argv[3]);
-            } catch (const std::exception& ex) {
-                std::cerr << ex.what() << "\n";
-                return 1;
-            }
-            quant::american::LsmcParams params{.base = {.spot = std::atof(argv[4]),
-                                                        .strike = std::atof(argv[5]),
-                                                        .rate = std::atof(argv[6]),
-                                                        .dividend = std::atof(argv[7]),
-                                                        .vol = std::atof(argv[8]),
-                                                        .time = std::atof(argv[9]),
-                                                        .type = opt},
-                                               .num_paths = static_cast<std::uint64_t>(std::atoll(argv[10])),
-                                               .seed = static_cast<std::uint64_t>(std::atoll(argv[12])),
-                                               .num_steps = std::max(1, std::atoi(argv[11])),
-                                               .antithetic = false};
-            int idx = 13;
-            if (argc > idx && !starts_with_dash(argv[idx])) {
-                params.antithetic = std::atoi(argv[idx]) != 0;
-                ++idx;
-            }
-            bool json = false;
-            for (int flag_idx = idx; flag_idx < argc; ++flag_idx) {
-                std::string flag = argv[flag_idx];
-                if (flag == "--json")
-                    json = true;
-                else {
-                    std::cerr << "Unknown flag " << flag << "\n";
-                    return 1;
-                }
-            }
-            auto res = quant::american::price_lsmc(params);
-            print_lsmc(res, json);
-            return 0;
-        }
-        std::cerr << "Unknown american method: " << method << "\n";
-        return 1;
     } else if (engine == "pde") {
         if (argc < 12) {
             std::cerr << "pde <S> <K> <r> <q> <sigma> <T> <call|put> <M> <N> <SmaxMult> [logspace:0|1] "

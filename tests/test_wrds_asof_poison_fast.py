@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -20,7 +21,13 @@ def _run_poison(sample_path: Path, expected_context: str) -> None:
         "--trade-date",
         "2024-06-14",
     ]
-    proc = subprocess.run(cmd, cwd=repo_root, env=env, capture_output=True, text=True)
+    # A late as-of failure can leave intermediate tables. Keep them out of
+    # the reader's artifacts directory even when the check fails as expected.
+    with tempfile.TemporaryDirectory() as tmp:
+        cmd.extend(["--output-root", tmp])
+        proc = subprocess.run(
+            cmd, cwd=repo_root, env=env, capture_output=True, text=True
+        )
     output = (proc.stdout or "") + (proc.stderr or "")
     if proc.returncode == 0:
         raise AssertionError("Expected WRDS pipeline to fail on poison sample input.")

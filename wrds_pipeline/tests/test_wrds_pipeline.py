@@ -13,6 +13,9 @@ from typing import List
 
 import pandas as pd
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from frozen_regression import checked_root
+
 SKIP_CODE = 77
 
 
@@ -62,10 +65,7 @@ def _write_dateset(path: Path) -> Path:
 
 def _baseline_sigma() -> pd.Series:
     """Reference Δ-hedge σ from bundled sample comparison (regression harness)."""
-    repo_root = _root()
-    base_path = repo_root / "docs/artifacts/wrds/wrds_bs_heston_comparison.csv"
-    if not base_path.exists():
-        return pd.Series(dtype=float)
+    base_path = checked_root() / "wrds_bs_heston_comparison.csv"
     base = pd.read_csv(base_path)
     return base.set_index("tenor_bucket")["heston_pnl_sigma"]
 

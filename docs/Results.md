@@ -1,126 +1,110 @@
-# Results
+# Which results still hold?
 
-`./scripts/reproduce_all.sh` builds the Release target, runs both FAST and SLOW labels, and regenerates deterministic CSV/PNG artifacts under `docs/artifacts/`. Use `REPRO_FAST=1` to trim runtime when iterating locally. Every generator updates [`docs/artifacts/manifest.json`](docs/artifacts/manifest.json) with the command, seeds, compiler info, and hardware snapshot.
+The [v0.4.0 release](https://github.com/MateoBodon/quant-pricer-cpp/releases/tag/v0.4.0)
+priced the zero-volatility calls and puts on a targeted grid correctly.
+Some of the sensitivities implied the wrong hedge. The source corrections
+also change how the American solver chooses when to exercise. The
+[README](../README.md) pins the source needed to check both results.
 
-## Units & Metric Legend
+## Price and hedge
 
-| Shorthand | Definition |
-| --- | --- |
-| `vol pts` | Absolute implied-vol percentage points (0.01 = 1%). Reported RMSE/MAE stats stay in vol-space, not bps. |
-| `bps` | One basis point (1e-4). Used for quotes-weighted OOS IV MAE so reviewers can compare against surfaces from other vendors. |
-| `ticks` | Price increments of 0.05 USD, matching SPX option tick size. Price RMSE/MAE are quoted in ticks. |
-| `vega-wtd` | Weighted by per-node Black–Scholes vega before averaging errors. |
-| `quotes-wtd` | Weighted by the aggregated quote counts per tenor/moneyness bucket. |
+In the [original comparison](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/agent_runs/20261227_040042_ticket-100_deterministic-greeks/RESULTS.md),
+one wrong output counted as a failed position. Several Greeks could fail
+on the same row.
 
-The dedicated WRDS appendix ([`docs/WRDS_Results.md`](WRDS_Results.md)) lists the current scalar metrics next to the CSV/JSON artifacts that store them.
+| Zero-volatility positions | v0.4.0 failures | Corrected source |
+| --- | ---: | ---: |
+| Away from the exercise boundary | 248 of 448 | 0 of 448 |
+| Exactly at the boundary | 32 of 32 | 0 of 32 |
 
-## Tri-Engine Agreement
+The [cash-flow calculation](product/DETERMINISTIC_GREEKS.md) explains
+why the forward determines exercise. The tie rows check conventions
+at a bend in the price function. They all have equal rates and yields.
+Separate native tests cover unequal rates, overflow and cancellation.
+The [fractional-time check](product/FRACTIONAL_VEGA.md) tests vega at
+positive volatility.
 
-Analytic Black–Scholes, deterministic Monte Carlo (counter RNG + control variate), and Crank–Nicolson disagree by <5 bps across strikes when configured with the same market inputs. MC error bars reflect the 95% CI from 200k paths, so the dashed PDE line and green analytic curve are visually on top of one another.
+## Exercise decisions
 
-![Tri-engine agreement](artifacts/tri_engine_agreement.png)
+A two-step put is worth 25 if exercised now, 24 today if held to
+expiry and 34 with the option to decide again after one year. These
+are exact values for the [specified binomial tree](product/AMERICAN_EXERCISE.md).
+The simulation uses lognormal moves, so the tree value cannot serve as
+its reference.
 
-- Reproduce: `./scripts/reproduce_all.sh` or `python scripts/tri_engine_agreement.py --quant-cli build/quant_cli --output docs/artifacts/tri_engine_agreement.png --csv docs/artifacts/tri_engine_agreement.csv`
-- Data: [artifacts/tri_engine_agreement.csv](artifacts/tri_engine_agreement.csv)
-- Manifest entry: `runs.tri_engine_agreement`
+A second check uses a call on a stock paying no dividends. At a
+nonnegative rate, the option to exercise early adds no value.
+For the call in the guide the European price is 0.320935. With 80
+time steps, increasing the spatial grid from 81 to 321 nodes reduced
+the absolute price error from 0.098294 to 0.006249. Both grids met
+the same iteration tolerance. The grid still matters after the
+iterations converge.
 
-## QMC vs PRNG (equal wall-clock)
+## What the older numerical records show
 
-Sobol + Brownian bridge delivers ≈1.4× tighter RMSE than pseudorandom paths when both spend the same time budget (European + Asian calls). The CSV tabulates the matched time grid, implied path counts, and RMSE ratio so reviewers can re-derive the advantage.
+The [archived run manifest](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/manifest.json)
+and the linked tables below describe earlier calculations. These are
+numerical diagnostics on model inputs. They say nothing about market
+fit or execution.
 
-![QMC vs PRNG equal time](artifacts/qmc_vs_prng_equal_time.png)
+- **European calls.** Across [four strikes](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/tri_engine_agreement.csv),
+  the largest absolute differences from Black–Scholes were 0.007545
+  price units for Monte Carlo with 60,000 paths and 0.000587 for the
+  finite-difference solver. The [separate Greeks table](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/mc_greeks_ci.csv)
+  reports estimates and intervals from 100,000 antithetic pairs. It contains no
+  analytic column to check coverage. The old plot doubled each
+  interval's half-width. For example, the recorded vega is 38.3904
+  with endpoints 37.2521 and 39.5287. The corrected plot uses the two
+  recorded endpoints directly. The original table's `Gamma (pathwise)`
+  row is the mixed pathwise and likelihood-ratio estimate.
+- **Grid refinement.** The [401 × 400 grid](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/pde_order_slope.csv)
+  had a price error of 0.001157. The fitted log error slope was −2.012.
+  The [script](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/scripts/pde_order_slope.py#L139-L158)
+  compared the signed slope with a positive band of 1.5 to 2.5.
+  The manifest records `slope_in_band: false`. The [separate timing table](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/bench/bench_pde_order.csv)
+  repeats one error at every resolution. In the [wall-time run](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/bench/bench_pde_walltime.csv),
+  all three reported call prices are effectively zero. For the
+  [specified contract](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/benchmarks/bench_pde.cpp#L8-L27)
+  the lower bound alone is `100 exp(−0.01) − 100 exp(−0.03) ≈ 1.96`.
+  Those timings cannot support a speed claim for a correctly priced call.
+- **Heston simulation.** In the [base case](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/heston_qe_vs_analytic.csv)
+  with 64 steps and 80,000 paths, the quadratic-exponential estimate
+  was 8.81843 against 7.68842 analytically. The [variance update](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/src/heston.cpp#L253-L263)
+  can turn positive exponential draws into zeros. Avoid this simulation
+  as a reference. The observed gap alone cannot isolate its cause.
+- **QuantLib.** The [older comparison](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/ql_parity/ql_parity.csv)
+  contains three prices. All three absolute gaps are below 0.01 price
+  units. The [date conversion](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/scripts/ql_parity.py#L69-L78)
+  gives QuantLib 182 days for the half-year call. The CLI receives 0.5
+  years. Matching the tenor matters even for a vanilla option.
 
-- Reproduce: `./scripts/reproduce_all.sh` or `python scripts/qmc_vs_prng_equal_time.py --output docs/artifacts/qmc_vs_prng_equal_time.png --csv docs/artifacts/qmc_vs_prng_equal_time.csv --fast`
-- Data: [artifacts/qmc_vs_prng_equal_time.csv](artifacts/qmc_vs_prng_equal_time.csv)
-- Manifest entry: `runs.qmc_vs_prng_equal_time`
+## Did Sobol sampling reduce error at equal time?
 
-## PDE Grid Convergence
+The [equal-time table](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/qmc_vs_prng_equal_time.csv)
+cannot settle that question. Its [Python generator](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/scripts/qmc_vs_prng_equal_time.py#L106-L255)
+calls the sample standard deviation across replicates `rmse`. That
+measures dispersion and omits bias against a reference price.
 
-Crank–Nicolson with two Rannacher steps retains ≈second-order accuracy as the spatial grid grows; price errors fall below 1e-4 on a 401×400 grid while Δ/Γ stay within 1e-5 of Black–Scholes.
+The run used six replicates per path count. The generator estimated
+time per path and imposed inverse square root scaling on both methods.
+The ratios therefore repeat across the projected budgets for each payoff.
+A fair comparison would time each method at those budgets, retain
+independent replicates and measure errors against a common reference.
 
-![PDE grid convergence](artifacts/pde_order_slope.png)
+## What the v0.4.0 timings measure
 
-- Reproduce: `./scripts/reproduce_all.sh` or `python scripts/pde_order_slope.py --skip-build --output docs/artifacts/pde_order_slope.png --csv docs/artifacts/pde_order_slope.csv`
-- Data: [artifacts/pde_order_slope.csv](artifacts/pde_order_slope.csv)
-- Manifest entry: `runs.pde_order_slope`
+The [July 2026 benchmark](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/portfolio_risk_benchmark_v1.json)
+used generated inputs on one Apple M3 Pro. After one warm-up, the
+median of seven runs was 4.94 ms for risk on 100,000 calls and 9.96 ms
+for repricing 20,000 positions under 16 shocks.
 
-## MC Greeks with 95% CI
+The scalar Python loop returned less information on the risk task.
+For the shocks, both paths returned aggregate P&L. Neither requested
+position attribution. The [workload definitions and ranges](product/DERIVATIVES_SYSTEM_HUB.md)
+belong to the [original build](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/portfolio_risk_release_v040.json).
+They give no estimate of tail latency or performance after the fixes.
 
-Counter-based RNG plus antithetic sampling keeps the LR Theta/Vega and mixed-pathwise Gamma within analytic 95% bands at 200k paths, and the CSV captures per-estimator standard errors for downstream dashboards.
-
-![MC Greeks CI](artifacts/mc_greeks_ci.png)
-
-- Reproduce: `./scripts/reproduce_all.sh` or `python scripts/mc_greeks_ci.py --quant-cli build/quant_cli --output docs/artifacts/mc_greeks_ci.png --csv docs/artifacts/mc_greeks_ci.csv`
-- Data: [artifacts/mc_greeks_ci.csv](artifacts/mc_greeks_ci.csv)
-- Manifest entry: `runs.mc_greeks_ci`
-
-## Heston QE vs Analytic
-
-QE now uses the integrated-variance drift term from Andersen (σ∫√v dW₁ identity) so asset/variance covariance respects the CIR expectation. The refreshed sweep still shows a stubborn bias versus the analytic CF in the at-the-money base regime (~4.4 price units at 64 steps, 80k paths), but the stress/near-Feller scenario drops below ~1 price unit with 8–16 steps. The new figure tracks both price and implied-vol RMSE across three parameter grids for QE and Euler.
-
-![Heston QE vs analytic](artifacts/heston_qe_vs_analytic.png)
-
-- Reproduce: `./scripts/reproduce_all.sh` or `python scripts/heston_qe_vs_analytic.py --quant-cli build/quant_cli --output docs/artifacts/heston_qe_vs_analytic.png --csv docs/artifacts/heston_qe_vs_analytic.csv --fast`
-- Data: [artifacts/heston_qe_vs_analytic.csv](artifacts/heston_qe_vs_analytic.csv)
-- Manifest entry: `runs.heston_qe_vs_analytic`
-
-## GBench Benchmarks (Release build)
-
-`bench_mc` + `bench_pde` snapshots live under `docs/artifacts/bench/` (JSON from Google Benchmark + derived CSV/PNG via `scripts/generate_bench_artifacts.py`). Reproduce all three plots with:
-
-```
-cmake --build build --target bench_mc bench_pde
-./build/bench_mc --benchmark_min_time=0.05s --benchmark_out=docs/artifacts/bench/bench_mc.json --benchmark_out_format=json
-./build/bench_pde --benchmark_min_time=0.05s --benchmark_out=docs/artifacts/bench/bench_pde.json --benchmark_out_format=json
-python scripts/generate_bench_artifacts.py --mc-json docs/artifacts/bench/bench_mc.json --pde-json docs/artifacts/bench/bench_pde.json --out-dir docs/artifacts/bench
-```
-
-- **OpenMP scaling:** near-linear throughput from 1→8 threads with the dashed line showing ideal scaling.
-
-  ![MC throughput](artifacts/bench/bench_mc_paths.png)
-
-  Data: [artifacts/bench/bench_mc_paths.csv](artifacts/bench/bench_mc_paths.csv)
-
-- **QMC vs PRNG (equal time):** bars show `σ·√ms` so lower is better at matched wall-clock. Barrier down-and-out calls retain a ~3% delta-hedge tighter RMSE after time-normalisation, while the Asian payoff stays parity because the Brownian bridge overhead dominates.
-
-  ![MC equal time](artifacts/bench/bench_mc_equal_time.png)
-
-  Data: [artifacts/bench/bench_mc_equal_time.csv](artifacts/bench/bench_mc_equal_time.csv)
-
-- **PDE −2 slope:** Crank–Nicolson retains the expected second-order convergence; the dashed reference line encodes the −2 slope on the log–log plane and the fitted slope annotation comes from the benchmark JSON.
-
-  ![PDE order](artifacts/bench/bench_pde_order.png)
-
-  Data: [artifacts/bench/bench_pde_order.csv](artifacts/bench/bench_pde_order.csv)
-
-## QuantLib Parity (Vanilla / Barrier / American)
-
-QuantLib serves as an industry reference point. The parity harness exercises `quant_cli` (analytic BS, barrier PDE, American PSOR) and QuantLib engines (analytic, analytic barrier, binomial CRR) on the same scenarios, then reports price gaps in cents plus runtime deltas.
-
-![QuantLib parity](artifacts/ql_parity/ql_parity.png)
-
-- Reproduce: `python scripts/ql_parity.py --output docs/artifacts/ql_parity/ql_parity.png --csv docs/artifacts/ql_parity/ql_parity.csv`
-- Data: [artifacts/ql_parity/ql_parity.csv](artifacts/ql_parity/ql_parity.csv)
-- Result: all four scenarios land within 1¢ of QuantLib; quant-pricer’s PDE-heavy engines are ~15–95× slower than QuantLib’s analytic/binomial counterparts but stay deterministic and grid-configurable for regression tests.
-
-## WRDS OptionMetrics Snapshot (Opt-in)
-
-The refreshed WRDS pipeline ingests SPX from OptionMetrics IvyDB, resolves `secid` via `optionm.secnmd`, pulls the year-partitioned `optionm.opprcdYYYY` table, filters stale quotes, recomputes implied vols with the project’s solver, and bins by tenor/moneyness. A vega-weighted Heston calibration (least-squares in IV space) and bootstrap CIs are emitted alongside next-day OOS errors and delta-hedged one-day PnL histograms. Only aggregated CSV/PNGs under `docs/artifacts/wrds/` are committed.
-
-- Scalar metrics per trade date live in [artifacts/wrds/wrds_agg_pricing.csv](artifacts/wrds/wrds_agg_pricing.csv) with the renamed columns:
-  - `iv_rmse_volpts_vega_wt`, `iv_mae_volpts_vega_wt` (vol pts, vega-weighted)
-  - `iv_p90_bps` (90th percentile IV error, basis points)
-  - `price_rmse_ticks` (RMSE vs market prices, ticks)
-- BS baseline (one σ per tenor bucket) lives in [artifacts/wrds/wrds_agg_pricing_bs.csv](artifacts/wrds/wrds_agg_pricing_bs.csv) and OOS in [artifacts/wrds/wrds_agg_oos_bs.csv](artifacts/wrds/wrds_agg_oos_bs.csv) for quick Heston vs BS comparisons.
-- Next-day diagnostics per tenor bucket live in [artifacts/wrds/wrds_agg_oos.csv](artifacts/wrds/wrds_agg_oos.csv):
-  - `iv_mae_bps` (quotes-weighted IV MAE), `price_mae_ticks` (quotes-weighted price MAE)
-- Δ-hedged distributions per bucket are stored in [artifacts/wrds/wrds_agg_pnl.csv](artifacts/wrds/wrds_agg_pnl.csv) with `mean_ticks` and `pnl_sigma` (tick σ).
-- Overview figure: [artifacts/wrds/wrds_multi_date_summary.png](artifacts/wrds/wrds_multi_date_summary.png); detailed narrative lives in [`docs/WRDS_Results.md`](WRDS_Results.md).
-
-Regenerate the bundled sample snapshot with `./scripts/reproduce_all.sh` (the pipeline runs even without credentials) or explicitly via `python -m wrds_pipeline.pipeline --dateset wrds_pipeline_dates_panel.yaml --use-sample`. To hit the live WRDS database export `WRDS_ENABLED=1`, `WRDS_USERNAME`, `WRDS_PASSWORD`, then run the same command without `--use-sample`. The panel identifier (`panel_id` in the YAML) is logged at run start and recorded in `docs/artifacts/manifest.json` under `runs.wrds_dateset`. MARKET tests (`ctest -L MARKET`) remain opt-in and skip automatically when the env vars are absent.
-
-## Manifest & determinism
-
-[`artifacts/manifest.json`](artifacts/manifest.json) records the git SHA, compiler/flag metadata, CPU info, RNG modes, and the exact CLI invocations behind every plot above. CI appends to the same manifest so reviewers can diff the bundle before shipping changes.
-
-The GitHub Pages deployment also hosts the latest gcovr HTML report under [`coverage/`](https://mateobodon.github.io/quant-pricer-cpp/coverage/), so you can drill down into uncovered lines without pulling artifacts locally.
+The [original release record](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/PROGRESS.md?plain=1#L135-L142)
+also preserves the first risk benchmark's miss against its 10× target
+and two failures in the locked SSVI hedge checks. The portfolio tests
+cannot resolve those failures.

@@ -1,0 +1,38 @@
+{
+  "run_name": "20261228_050028_ticket-101_american-exercise",
+  "ticket_id": "ticket-101",
+  "recorded_at_utc": "2026-12-28T05:04:37+00:00",
+  "git_sha_before": "c32ad09be0906a376c9b5682347fe0872944209c",
+  "git_sha_after": null,
+  "branch_name": "codex/ticket-101-exercise-policy",
+  "status": "Local exercise, reporting, guide and packaging checks completed",
+  "host_os": "macOS arm64",
+  "compiler": "Apple Clang 21.0.0",
+  "python_version": "3.12.2",
+  "dataset_id": "mathematical-exercise-regressions",
+  "author": "Codex",
+  "release_artifacts_changed": false,
+  "sha256": {
+    "include/quant/american.hpp": "6de8f4611e13c71c85b702fe50ed89c9350fe53aea92f93750f68be0c29dccbb",
+    "python/pybind_module.cpp": "4f046bccec82e524d2c67957ed0852aa4483e227606a92991c7b9f1f196c2f47",
+    "src/american.cpp": "d121220c273497a81932b4fced59e63193dd037e8d32c51cacfc55dd4340bf12",
+    "src/american_lsmc.hpp": "3d9aedf47e3d11553db18bea24d9a5a54730881899f7380e255e3a692ca455f2",
+    "src/main.cpp": "0b20c2aefff89e923505ca597c6245e74029ad68070d590329e3b4f424ce0090",
+    "tests/test_american.cpp": "0c7ffbce595575ba9cda8dc7b92c21563c278ae96b90e6d5bf80b28a049ea6c7",
+    "tests/test_cli_fast.py": "53f392272463f2881e5c7da4a6e8c0ca0ec9d9ae0617f47e14fd0fc4cfcadfb8",
+    "tests/test_python_american_fast.py": "364f0f1f0f4e6a1489a33f35121de0f69e1d98e9493c9c7c6fd6b43811734370",
+    "CMakeLists.txt": "9a2e4c277258ca91bcb3708102b86b6e0922eb5846eb4ded8cfedcfbaa218c8d",
+    "python/examples/check_american_exercise.py": "a3f003f14bc165547eff2e3edb7c44d5ca51bfaf2cbb0586084a4926404df9e7",
+    "scripts/generate_metrics_summary.py": "1d5778436b4dd18fa07b8d002b20f4dcdacfadb48187ca641215d3b4def366c0",
+    "tests/test_wrds_realdata_export_fast.py": "68212cd67309933e52e48bc2aead029ff400b0003b834f3f64ee36e10cc636d2",
+    "scripts/wrds_realdata_metrics_export.py": "5f7e19cc0c9b2e366cd4b151032ae716fdf1d6911855913684d28f28541ad98d"
+  },
+  "implementation_commit": "8b55b3e4f27e6aeac5667232a7e6b74dcc1c128b",
+  "updated_at_utc": "2026-12-28T05:47:38+00:00",
+  "current_tree_retirements": {
+    "generated_coverage": 35,
+    "regression_figures": 4,
+    "superseded_numerical_figures": 6,
+    "sample_csvs_relocated": 4
+  }
+}

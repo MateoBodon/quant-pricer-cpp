@@ -22,6 +22,10 @@ REQUIRED = (
 FORBIDDEN_PREFIXES = (
     ".project-os/",
     "artifacts/",
+    "data/",
+    "wrds_pipeline/sample_data/",
+    "docs/artifacts/",
+    "docs/coverage/",
     "docs/agent_runs/",
     "docs/_archive/",
     "project_state/",

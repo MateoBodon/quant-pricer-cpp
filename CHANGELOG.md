@@ -11,6 +11,29 @@
 
 ## Unreleased
 
+- American options now handle expiry and zero volatility directly.
+  A binomial model rejects invalid risk-neutral probabilities.
+- Least-squares Monte Carlo fits and values a stopping rule on separate
+  paths. `num_paths` counts simulation units **in each phase**. A unit is
+  a pair when antithetics are enabled. Stochastic runs need at least two
+  units. The standard error describes valuation conditional on the fit.
+  Check the new inception decision, fit status and stopping counts.
+- The American grid solver now checks complementarity at every time
+  level, enforces endpoint conditions in the requested units and reports
+  unfinished solves. Use `checked_price()` in C++. Python's `.price` raises
+  for an unfinished solve. The CLI exits unsuccessfully and uses a null
+  JSON price. C++ callers should rebuild against the new result types.
+- Greek plots now use the reported interval endpoints on separate scales
+  for different units. The CLI keeps `gamma_pathwise` as the JSON key for
+  the mixed gamma estimator. Correct the method labels in the reference.
+- Read the archived sample explicitly with `--frozen-regression`.
+  The regression readers require four unchanged inputs. Metrics reports
+  now use forward slashes for repository paths on every platform.
+  Source packages exclude data, generated calculations and coverage reports.
+- The API site now links to the current guides. Retire superseded plots
+  and coverage pages from the current tree. The original release and its
+  numerical receipts remain available.
+
 - Prevent further deterministic theta overflow when the discounted legs
   fit individually but multiplying them by the rates does not. Add direct
   checks for nonzero carry at exact forward ties.

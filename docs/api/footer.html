@@ -1,0 +1,20 @@
+<div id="nav-path" class="navpath" role="navigation" aria-label="Documentation path">
+  <ul>
+    $navpath
+    <li class="footer">$generatedby <a href="https://www.doxygen.org/index.html"><img src="$relpath^doxygen.svg" class="footer" width="104" height="31" alt="Doxygen"></a> $doxygenversion</li>
+  </ul>
+</div>
+<script>
+(() => {
+  // Pages sets the project directory as the base. On a page in that
+  // directory, name the page too so #section links stay in this document.
+  const base = document.querySelector('base[href]');
+  const page = new URL(location.href);
+  if (base && base.href === new URL('.', page).href) {
+    page.hash = '';
+    base.href = page.href;
+  }
+})();
+</script>
+</body>
+</html>

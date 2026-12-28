@@ -3,19 +3,29 @@ PROJECT_NAME           = "quant-pricer-cpp"
 OUTPUT_DIRECTORY       = docs
 GENERATE_HTML          = YES
 GENERATE_LATEX         = NO
-RECURSIVE              = YES
-INPUT                  = include src README.md docs/api docs/product docs/releases docs/Results.md docs/WRDS_Results.md
+# Keep the reference to installed interfaces and the current reader guides.
+RECURSIVE              = NO
+INPUT                  = include/quant include/quant/qmc README.md docs/api/index.md \
+                         docs/product/DERIVATIVES_SYSTEM_HUB.md \
+                         docs/product/DETERMINISTIC_GREEKS.md \
+                         docs/product/FRACTIONAL_VEGA.md \
+                         docs/product/AMERICAN_EXERCISE.md \
+                         docs/Results.md docs/Validation.md
 IMAGE_PATH             = docs/images
-FILE_PATTERNS          = *.hpp *.cpp *.md
+FILE_PATTERNS          = *.hpp *.md
 EXTRACT_ALL            = YES
 QUIET                  = YES
 WARN_IF_UNDOCUMENTED   = NO
 USE_MDFILE_AS_MAINPAGE = docs/api/index.md
 GENERATE_TREEVIEW      = YES
-FULL_SIDEBAR           = YES
+# Place search and navigation above the tree hidden on small screens.
+FULL_SIDEBAR           = NO
 HTML_DYNAMIC_SECTIONS  = YES
 HTML_EXTRA_STYLESHEET  = docs/api/doxygen-responsive.css
 DISABLE_INDEX          = NO
 ALPHABETICAL_INDEX     = YES
 SORT_MEMBER_DOCS       = YES
 SORT_BRIEF_DOCS        = YES
+
+HTML_FOOTER = docs/api/footer.html
+CASE_SENSE_NAMES = YES

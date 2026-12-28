@@ -309,6 +309,12 @@ endif()
 if(QUANT_ENABLE_PYBIND)
   add_subdirectory(python)
   add_test(
+    NAME python_american_fast
+    COMMAND ${CMAKE_COMMAND} -E env "PYTHONPATH=$<TARGET_FILE_DIR:pyquant_pricer>"
+            ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_python_american_fast.py
+  )
+  set_tests_properties(python_american_fast PROPERTIES LABELS "FAST")
+  add_test(
     NAME python_portfolio_risk_fast
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_python_portfolio_risk_fast.py
             --module-dir $<TARGET_FILE_DIR:pyquant_pricer>

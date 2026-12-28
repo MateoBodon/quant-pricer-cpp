@@ -1,69 +1,78 @@
 # quant-pricer-cpp
 
-A C++20 library for pricing options and testing how a portfolio responds to
-changes in spot, volatility, rates, dividends and time. The Python API prices
-a batch in one call. For a large shock it reprices every position instead of
-extrapolating from today’s sensitivities.
+A C++20 library for pricing options, measuring sensitivities and
+repricing portfolios under shocks. Python uses the same solvers.
 
-[Try the forward calculator](https://mateobodon.com/work/quant-pricer) ·
-[Portfolio API and benchmarks](docs/product/DERIVATIVES_SYSTEM_HUB.md) ·
-[Python example](https://github.com/MateoBodon/quant-pricer-cpp/blob/fd52fa42d2c198630743f16e3406598610ee8f29/python/examples/portfolio_risk.py) ·
-[v0.4.0 release](https://github.com/MateoBodon/quant-pricer-cpp/releases/tag/v0.4.0)
+## When does the call start to gain value?
 
-## A correct price can hide a wrong delta
+A one-year European call has spot 98, strike 100, a 5% interest rate,
+a 1% dividend yield and zero volatility. The v0.4.0 library got the
+price right at **1.901941**. Its delta was zero. Yet raising spot from
+98 to 99 increased the price by **0.990050**.
 
-Take a one-year European call with spot **98**, strike **100**, a 5% rate,
-a 1% dividend yield and zero volatility. The forward is **101.99946**.
-The call will pay out under the model even though spot is below the strike.
+The price used the forward to decide whether the call would pay out.
+Delta used spot. The forward is `98 × exp(0.05 − 0.01) = 101.999456`,
+above the strike. The call starts gaining value at a spot price of about
+96.08, well before spot reaches 100.
 
-The v0.4.0 price was right at **1.901941**. Its delta was zero. Move spot
-from 98 to 99 and the same pricing function adds **0.990050** to the price.
-That change exposes the bug. The price used the forward to decide exercise,
-while delta used spot. Calendar theta also had the wrong sign.
+![The call price rises from a bend near 96.08. At spot 98 its slope is 0.99005.](docs/images/forward-boundary.svg)
 
-![Call price is flat below spot 96.08 and then rises. At spot 98 its slope is 0.99005, even before spot reaches the strike of 100.](docs/images/forward-boundary.svg)
+The corrected delta is `exp(−0.01)`. It predicts the change to 99
+exactly because the price is linear over that move. A drop to 95
+crosses the bend. Delta predicts a loss of 2.970150, more than the
+entire option price. Repricing gives a model loss of 1.901941.
 
-The [source correction](https://github.com/MateoBodon/quant-pricer-cpp/commit/fd52fa42d2c198630743f16e3406598610ee8f29)
-uses the same exercise rule for price and risk. On a targeted grid of 448
-positions away from the boundary, the number of rows with a mismatch fell
-from **248 to zero**. Another 32 rows check the convention at an exact tie.
+[Move the spot price](https://mateobodon.com/work/quant-pricer) ·
+[Offline calculator](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/images/zero-volatility.html) ·
+[Derive the Greeks](docs/product/DETERMINISTIC_GREEKS.md)
 
-[Change the spot price](https://mateobodon.com/work/quant-pricer) and watch
-the call move across the exercise boundary. To explore the full grid offline,
-open [the local calculator](docs/images/zero-volatility.html) in a browser.
-On GitHub, choose **Download raw file** first.
-[How the 480 checks work](docs/product/DETERMINISTIC_GREEKS.md)
+For the offline calculator, choose **Download raw file** on GitHub
+and open the saved HTML in a browser. The calculators use the formulas.
+The Python checks below exercise the compiled library.
+
+## When is waiting worth less than exercising?
+
+A put with strike 125 and spot 20 pays **105** today. Suppose the holder
+may also exercise in one year or two, and a dollar grows to 1.25 each
+year. Even if the stock falls to zero, waiting is worth at most
+`125 / 1.25 = 100` today. The decision follows from the payoff bound.
+
+The old least-squares Monte Carlo solver skipped today's decision.
+It also dropped some paths from an earlier fit because they would
+exercise later. The revised solver allows an earlier stop to replace
+a later one. It learns the exercise rule on one set of paths and
+values it on fresh paths.
+
+[Work through a two-step tree](docs/product/AMERICAN_EXERCISE.md)
+where waiting wins instead. At spot 100, the right to decide again
+next year adds 9 to the better of exercising now and waiting to expiry.
 
 ## Run the corrected source
 
-The published **v0.4.0 wheels predate these fixes**. The source still
-reports 0.4.0. This checkout pins the code, both Python checks and the
-native tests for forward ties and large calendar theta.
-
-Use a POSIX shell with Git, CMake, a C++20 compiler and Python 3.12.
-The sparse checkout skips the repository’s historical data.
+The [v0.4.0 wheels](https://github.com/MateoBodon/quant-pricer-cpp/releases/tag/v0.4.0)
+predate both corrections. The source still reports 0.4.0. Use this
+revision in a fresh directory with Git, CMake, a C++20 compiler and
+Python 3.12 in a POSIX shell.
 
 ```bash
 git clone --filter=blob:none --no-checkout https://github.com/MateoBodon/quant-pricer-cpp.git
 cd quant-pricer-cpp
 git sparse-checkout set benchmarks cmake external include python src tests docs/images docs/product
-git checkout --detach e1eefdd32fd92a37b040dff6fec37b514e90b62e
+git checkout --detach 8b55b3e4f27e6aeac5667232a7e6b74dcc1c128b
 git submodule update --init --recursive
-```
-
-### Python
-
-```bash
 python3.12 -m venv .venv
 . .venv/bin/activate
 python -m pip install .
-python tests/test_zero_volatility_fast.py
-python tests/test_fractional_vega.py -v
+python -IB python/examples/check_american_exercise.py
+python -IB tests/test_zero_volatility_fast.py
 ```
 
-Expect `zero volatility: 0 of 480 rows failed` and two passing vega
-tests. To inspect the one-year call
-and compare a one-unit spot move with delta, run this in the same environment.
+Look for **34** and **24** as the two present values in the tree, then
+the decision to take **105** at spot 20. The final command checks
+prices and sensitivities against discounted cash flows. Expect
+`zero volatility: 0 of 480 rows failed`.
+
+To check the hedge directly, run this in the same environment.
 
 ```python
 import numpy as np
@@ -74,66 +83,53 @@ book = np.array([[1, 1, 98, 100, 0.05, 0.01, 0, 1]], dtype=np.float64)
 risk = qp.bs_portfolio_risk(book)
 row = dict(zip(risk["position_columns"], risk["position_metrics"][0]))
 
-# Spot return, absolute volatility/rate/yield shifts, elapsed years
-shock = np.array([[1 / 98, 0, 0, 0, 0]], dtype=np.float64)
-move = qp.bs_portfolio_scenarios(book, shock, detail=False)["portfolio_pnl"][0]
-print(*(f"{x:.6f}" for x in (row["price"], row["delta"], row["theta"], move)))
-# 1.901941 0.990050 -3.785898 0.990050
+# Spot return, volatility shift, rate shift, yield shift, elapsed years
+shocks = np.array([[1 / 98, 0, 0, 0, 0], [-3 / 98, 0, 0, 0, 0]])
+pnl = qp.bs_portfolio_scenarios(book, shocks, detail=False)["portfolio_pnl"]
+print(*(f"{x:.6f}" for x in (row["price"], row["delta"], *pnl)))
+# 1.901941 0.990050 0.990050 -1.901941
 ```
-
-Here the price is linear between 98 and 99. A drop to 95 crosses the bend
-in the chart. Delta alone then overstates the loss.
 
 ### Native tests
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DQUANT_ENABLE_OPENMP=OFF
-cmake --build build --target unit_tests -j 1
-build/unit_tests --gtest_filter='BlackScholes*:*PortfolioRisk*'
+cmake --build build --target unit_tests quant_cli -j 1
+build/unit_tests --gtest_filter='BlackScholes*:PortfolioRisk.*:AmericanFast.*'
+build/quant_cli bs 98 100 0.05 0.01 0 1 call --json
+build/quant_cli bs 99 100 0.05 0.01 0 1 call --json
 ```
 
-## Can a vega check miss nine hours?
+The two CLI prices print as 1.90194 and 2.89199. Run `build/quant_cli`
+without arguments for the other engines. To check memory and undefined
+behavior on supported compilers, configure a separate build directory
+with `-DQUANT_ENABLE_SANITIZERS=ON`.
 
-A service can round a 1.375-day maturity to one day for vega and leave
-prices unchanged. The [fractional-day example](docs/product/FRACTIONAL_VEGA.md)
-shows why a whole-day test misses this injected error. The unmodified library passed
-the fractional test. For one short-dated call, rounding time changes vega
-from **4.330163 to 3.219876**. A small volatility bump recovers the
-first value directly from the change in price.
+## Price several Heston contracts
 
-## How fast is a batch?
+For the [analytic batch functions](https://github.com/MateoBodon/quant-pricer-cpp/blob/8b55b3e4f27e6aeac5667232a7e6b74dcc1c128b/python/examples/quickstart.py),
+pass markets as `(spot, strike, rate, dividend, time)` and model
+parameters as `(kappa, theta, sigma, rho, v0)`. To price several strikes
+with the same model, supply one parameter row. To compare models on a
+single contract, supply one market row. Otherwise, the rows pair up.
 
-On one Apple M3 Pro, the v0.4.0 evaluator took **4.94 ms** for 100,000 calls
-and **9.96 ms** to reprice 20,000 positions under 16 shocks. These are
-medians of seven runs after warm-up. The scalar Python loop did less work
-on the first task. [Compare the workloads and raw timings](docs/product/DERIVATIVES_SYSTEM_HUB.md).
-The correction above makes no new performance claim.
+Concurrent calls share a process-wide four-worker budget. Inspect
+`heston_analytic_batch_policy()` before adding parallel workers.
 
-## Other engines
+## Check the assumptions
 
-The [earlier reference guide](https://github.com/MateoBodon/quant-pricer-cpp/blob/fd52fa42d2c198630743f16e3406598610ee8f29/README.md#cli-examples)
-preserves the command-line examples, model list, sanitizer instructions
-and validation history. For zero-volatility risk and the exact scope of
-the timings, use the current guide above.
+- [Portfolio API](docs/product/DERIVATIVES_SYSTEM_HUB.md) covers units,
+  position attribution and aggregate scenario P&L. A specified shock
+  carries no probability.
+- The [numerical results](docs/Results.md) separate the release timings
+  from the source fixes. The Heston quadratic-exponential simulation
+  has a known variance update error. Avoid it as a pricing reference.
+- [Validation](docs/Validation.md) explains why a converged grid price
+  can be 31% too high and what a simulation error measures.
 
-- Compare analytic, Monte Carlo and finite-difference prices on the
-  [four-strike example](https://github.com/MateoBodon/quant-pricer-cpp/blob/fd52fa42d2c198630743f16e3406598610ee8f29/docs/artifacts/tri_engine_agreement.csv).
-  The Monte Carlo estimates include standard errors.
-- Try [analytic Heston batches](https://github.com/MateoBodon/quant-pricer-cpp/blob/fd52fa42d2c198630743f16e3406598610ee8f29/python/examples/quickstart.py).
-  Markets use `(spot, strike, rate, dividend, time)` and parameters use
-  `(kappa, theta, sigma, rho, v0)`. Broadcast one parameter row or one market
-  row, or match rows pairwise. The process-wide four-worker budget is
-  available through `heston_analytic_batch_policy()`. The separate Heston
-  QE simulation has known bias. Its exponential variance branch can collapse
-  positive draws to zero. See the [one-step calculation](https://github.com/MateoBodon/quant-pricer-cpp/blob/e1eefdd32fd92a37b040dff6fec37b514e90b62e/src/heston.cpp#L253-L263).
-  Avoid using that simulation as a price reference.
-- Browse the [C++ interfaces](https://github.com/MateoBodon/quant-pricer-cpp/tree/fd52fa42d2c198630743f16e3406598610ee8f29/include/quant)
-  for SSVI, barriers, American exercise, simulation and grid methods.
+[MIT license](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/LICENSE) ·
+[How to cite the source](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/CITATION.cff) ·
+[Contributing](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/CONTRIBUTING.md)
 
-The examples use synthetic inputs. Scenario P&L is conditional on your
-shocks and model assumptions. It gives no probability of a loss.
-
-[MIT license](https://github.com/MateoBodon/quant-pricer-cpp/blob/fd52fa42d2c198630743f16e3406598610ee8f29/LICENSE) ·
-[Citation](https://github.com/MateoBodon/quant-pricer-cpp/blob/fd52fa42d2c198630743f16e3406598610ee8f29/CITATION.cff).
-Codex generated the deterministic correction, its regression tests and
-verification, and this illustrated guide.
+Codex implemented and tested the sensitivity and exercise fixes and
+prepared these guides.

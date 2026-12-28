@@ -1,0 +1,2 @@
+# Preserve the historical bytes, including newlines, on every checkout.
+*.csv -text
