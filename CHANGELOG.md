@@ -11,6 +11,12 @@
 
 ## Unreleased
 
+- Prevent further deterministic theta overflow when the discounted legs
+  fit individually but multiplying them by the rates does not. Add direct
+  checks for nonzero carry at exact forward ties.
+- Include the fractional-day vega test in the installed-wheel suite and in
+  FAST builds with Python enabled. Pin both demonstrations to one checkout.
+
 - Correct zero-volatility delta and calendar theta for European calls and puts.
   At the forward strike, sensitivities now use midpoint slopes and the
   right-hand volatility derivative. Expiry keeps the intrinsic delta convention.

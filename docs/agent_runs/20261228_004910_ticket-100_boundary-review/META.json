@@ -1,0 +1,24 @@
+{
+  "run_name": "20261228_004910_ticket-100_boundary-review",
+  "ticket_id": "ticket-100",
+  "recorded_at_utc": "2026-12-28T00:55:36Z",
+  "git_sha_before": "032cb979daad5b6b50f3c40934f22c8e1b48d12a",
+  "git_sha_after": "e1eefdd32fd92a37b040dff6fec37b514e90b62e",
+  "branch_name": "codex/ticket-100-deterministic-greeks",
+  "status": "Tested source. Documentation follows the pinned revision.",
+  "host_os": "macOS arm64",
+  "compiler": "Apple Clang 21.0.0",
+  "python_version": "3.12.2",
+  "dataset_id": "deterministic-and-fractional-synthetic-regressions",
+  "author": "OpenAI Codex",
+  "release_artifacts_changed": false,
+  "sha256": {
+    "CMakeLists.txt": "fedf912360a5f6332342c21c679c36092fb3026cb9944025916853cd6840d3cc",
+    "include/quant/black_scholes.hpp": "aec4c7d482e92dc991cd39c77f65c674192c097d4e40c5823404fb9db947c808",
+    "python/scripts/cibw_test_suite.py": "88d564de6d718fcc9e5b5d902292f5a659888081e2be50f0e719b8cb88c892af",
+    "src/black_scholes.cpp": "22150d5e1416cbb7348f61fcb6f53a560ffb985ad9e3930e2c17f89812b5aad0",
+    "tests/test_black_scholes.cpp": "fc87cd27f8152581452aa1894e9cd2a300b57bd8cd3782adaae8b7a0c9b02a56",
+    "tests/test_fractional_vega.py": "4bbe46d350d542bed31f3acf5d8f135764fe798988bc2ab429ad6e10dfdb4e74",
+    "tests/test_python_heston_batch_ci_config_fast.py": "0422552c73a770ee59f05b5b2b81def07f7f94d8ecb244bcd9b6d5b8347bc979"
+  }
+}

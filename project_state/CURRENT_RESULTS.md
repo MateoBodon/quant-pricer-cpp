@@ -17,6 +17,12 @@ commands:
 
 ## Unreleased regression checks
 
+The [boundary review](../docs/agent_runs/20261228_004910_ticket-100_boundary-review/TESTS.md)
+adds five pairs of large-input call and put checks, two unequal-rate
+forward ties and an installed fractional vega check. Local FAST passed
+77 of 77 with Python enabled. The fresh public checkout also passed the
+smaller README demonstration.
+
 The [deterministic Greek regression](../docs/agent_runs/20261227_040042_ticket-100_deterministic-greeks/RESULTS.md)
 compares a source build of v0.4.0 and the candidate on exactly the same inputs.
 Away from the exercise boundary, 248 of 448 positions failed at least one

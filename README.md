@@ -5,6 +5,7 @@ changes in spot, volatility, rates, dividends and time. The Python API prices
 a batch in one call. For a large shock it reprices every position instead of
 extrapolating from today’s sensitivities.
 
+[Try the forward calculator](https://mateobodon.com/work/quant-pricer) ·
 [Portfolio API and benchmarks](docs/product/DERIVATIVES_SYSTEM_HUB.md) ·
 [Python example](https://github.com/MateoBodon/quant-pricer-cpp/blob/fd52fa42d2c198630743f16e3406598610ee8f29/python/examples/portfolio_risk.py) ·
 [v0.4.0 release](https://github.com/MateoBodon/quant-pricer-cpp/releases/tag/v0.4.0)
@@ -27,23 +28,26 @@ uses the same exercise rule for price and risk. On a targeted grid of 448
 positions away from the boundary, the number of rows with a mismatch fell
 from **248 to zero**. Another 32 rows check the convention at an exact tie.
 
-**Explore the 480 cases.** Save [the interactive example](docs/images/zero-volatility.html)
-as an HTML file and open it in a browser. On GitHub, use **Download raw file**.
-The page calculates each case locally. [See how the test works](docs/product/DETERMINISTIC_GREEKS.md).
+[Change the spot price](https://mateobodon.com/work/quant-pricer) and watch
+the call move across the exercise boundary. To explore the full grid offline,
+open [the local calculator](docs/images/zero-volatility.html) in a browser.
+On GitHub, choose **Download raw file** first.
+[How the 480 checks work](docs/product/DETERMINISTIC_GREEKS.md)
 
 ## Run the corrected source
 
-The fix is on `codex/ticket-100-deterministic-greeks`. The **v0.4.0 release
-wheels predate the fix**. The branch still reports version 0.4.0, so use
-the commit below to identify the tested code. These commands pin the
-implementation. The illustrated guide was added separately.
+The published **v0.4.0 wheels predate these fixes**. The source still
+reports 0.4.0. This checkout pins the code, both Python checks and the
+native tests for forward ties and large calendar theta.
 
-Use a POSIX shell with Git, a C++20 compiler, CMake and Python 3.12.
+Use a POSIX shell with Git, CMake, a C++20 compiler and Python 3.12.
+The sparse checkout skips the repository’s historical data.
 
 ```bash
-git clone --no-checkout https://github.com/MateoBodon/quant-pricer-cpp.git
+git clone --filter=blob:none --no-checkout https://github.com/MateoBodon/quant-pricer-cpp.git
 cd quant-pricer-cpp
-git checkout --detach fd52fa42d2c198630743f16e3406598610ee8f29
+git sparse-checkout set benchmarks cmake external include python src tests docs/images docs/product
+git checkout --detach e1eefdd32fd92a37b040dff6fec37b514e90b62e
 git submodule update --init --recursive
 ```
 
@@ -54,9 +58,11 @@ python3.12 -m venv .venv
 . .venv/bin/activate
 python -m pip install .
 python tests/test_zero_volatility_fast.py
+python tests/test_fractional_vega.py -v
 ```
 
-Expect `zero volatility: 0 of 480 rows failed`. To inspect the one-year call
+Expect `zero volatility: 0 of 480 rows failed` and two passing vega
+tests. To inspect the one-year call
 and compare a one-unit spot move with delta, run this in the same environment.
 
 ```python
@@ -82,7 +88,7 @@ in the chart. Delta alone then overstates the loss.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DQUANT_ENABLE_OPENMP=OFF
-cmake --build build --target unit_tests -j 2
+cmake --build build --target unit_tests -j 1
 build/unit_tests --gtest_filter='BlackScholes*:*PortfolioRisk*'
 ```
 
@@ -90,14 +96,10 @@ build/unit_tests --gtest_filter='BlackScholes*:*PortfolioRisk*'
 
 A service can round a 1.375-day maturity to one day for vega and leave
 prices unchanged. The [fractional-day example](docs/product/FRACTIONAL_VEGA.md)
-shows why a whole-day test misses this injected error. The native library
-passed. The implementation checkout above predates this test. With that
-module installed, switch to the guide branch for the test file.
-
-```bash
-git switch codex/ticket-100-deterministic-greeks
-python tests/test_fractional_vega.py -v
-```
+shows why a whole-day test misses this injected error. The unmodified library passed
+the fractional test. For one short-dated call, rounding time changes vega
+from **4.330163 to 3.219876**. A small volatility bump recovers the
+first value directly from the change in price.
 
 ## How fast is a batch?
 
@@ -122,7 +124,9 @@ the timings, use the current guide above.
   `(kappa, theta, sigma, rho, v0)`. Broadcast one parameter row or one market
   row, or match rows pairwise. The process-wide four-worker budget is
   available through `heston_analytic_batch_policy()`. The separate Heston
-  QE simulation has known bias.
+  QE simulation has known bias. Its exponential variance branch can collapse
+  positive draws to zero. See the [one-step calculation](https://github.com/MateoBodon/quant-pricer-cpp/blob/e1eefdd32fd92a37b040dff6fec37b514e90b62e/src/heston.cpp#L253-L263).
+  Avoid using that simulation as a price reference.
 - Browse the [C++ interfaces](https://github.com/MateoBodon/quant-pricer-cpp/tree/fd52fa42d2c198630743f16e3406598610ee8f29/include/quant)
   for SSVI, barriers, American exercise, simulation and grid methods.
 
