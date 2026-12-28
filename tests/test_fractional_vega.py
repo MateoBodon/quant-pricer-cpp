@@ -3,13 +3,13 @@
 Run with the installed Python extension and NumPy. OpenAI Codex wrote these
 checks. The rounding error is injected only in the negative control.
 """
+
 import math
 import random
 import unittest
 
 import numpy as np
 import pyquant_pricer as qp
-
 
 BUMP = 1e-5
 SEED = 12898886250142636648

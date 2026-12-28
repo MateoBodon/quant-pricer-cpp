@@ -8,7 +8,7 @@ namespace quant::bs {
 /// Standard normal PDF.
 ///
 /// \param x input real value
-/// \return \f$\varphi(x) = \frac{1}{\sqrt{2\pi}} e^{-x^2/2}\f$.
+/// \return The density at x, exp(−x² / 2) / √(2π).
 inline double normal_pdf(double x) {
     static constexpr double INV_SQRT_2PI = 0.39894228040143267794; // 1/sqrt(2*pi)
     return INV_SQRT_2PI * std::exp(-0.5 * x * x);
@@ -17,7 +17,7 @@ inline double normal_pdf(double x) {
 /// Standard normal CDF (via erfc for tail stability).
 ///
 /// \param x input real value
-/// \return \f$\Phi(x) = \int_{-\infty}^x \varphi(t)\,dt\f$.
+/// \return The probability that a standard normal variable is at most x, the area to the left of x.
 inline double normal_cdf(double x) { return 0.5 * std::erfc(-x / std::sqrt(2.0)); }
 
 /// Black–Scholes input parameters.

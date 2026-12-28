@@ -126,6 +126,22 @@ TEST(BlackScholesGreeks, ZeroVolatilityKinkAndExpiryUseDifferentConventions) {
     EXPECT_DOUBLE_EQ(rho_put(S, S, r, r, 0, 0), 0.0);
 }
 
+TEST(BlackScholesGreeks, ExactForwardTieWithNonzeroCarry) {
+    // Construct the strike as the native forward. The 32 exact ties in
+    // the decimal grid all have r == q and cannot check a nonzero midpoint.
+    for (const double r : {-0.03, 0.05}) {
+        constexpr double spot = 98.0, yield = 0.01, time = 1.0;
+        const double strike = spot * std::exp((r - yield) * time);
+        const double pv = spot * std::exp(-yield * time);
+        const double midpoint = 0.5 * (yield - r) * pv;
+        EXPECT_NE(strike, spot);
+        EXPECT_NEAR(theta_call(spot, strike, r, yield, 0, time), midpoint, 1e-13);
+        EXPECT_NEAR(theta_put(spot, strike, r, yield, 0, time), -midpoint, 1e-13);
+        EXPECT_NEAR(rho_call(spot, strike, r, yield, 0, time), 0.5 * time * pv, 1e-13);
+        EXPECT_NEAR(rho_put(spot, strike, r, yield, 0, time), -0.5 * time * pv, 1e-13);
+    }
+}
+
 TEST(BlackScholesGreeks, DeterministicDiscountBeforeScaling) {
     // K*T, r*K and q*S can overflow before discounting. Exercise and
     // discount first, including when the position is out of the money.
@@ -144,6 +160,23 @@ TEST(BlackScholesGreeks, DeterministicDiscountBeforeScaling) {
     // Equal carry cancels before scaling either side by a large rate.
     const double spread_pv = (large - 9e307) * std::exp(-0.1);
     EXPECT_DOUBLE_EQ(theta_call(large, 9e307, 10, 10, 0, 0.01), 10 * spread_pv);
+}
+
+TEST(BlackScholesGreeks, DeterministicThetaCancelsOverflowingRateProducts) {
+    // References use 90-digit decimal arithmetic on the binary64 inputs.
+    // Swapping spot with strike and yield with rate gives the same put theta.
+    const auto check = [](double K, double r, double q, double T, double expected) {
+        constexpr double S = 1e308;
+        EXPECT_NEAR(theta_call(S, K, r, q, 0, T) / expected, 1.0, 1e-13);
+        EXPECT_NEAR(theta_put(K, S, q, r, 0, T) / expected, 1.0, 1e-13);
+    };
+    check(9.5e307, 2, 1.99, 0.01, 8.841294988689808e306);
+    check(9.5e307, -2, -1.99, 0.01, -9.161511068640783e306);
+    check(8e307, 2, 1.99, 0.01, 3.8247255187892456e307);
+    // Even scaled, the two separately rounded products would coincide.
+    check(9e307, 3, 2.7, 1e-40, 5.788526536794186e291);
+    // The undiscounted products agree exactly, but the carry is nonzero.
+    check(5e307, 4, 2, 1e-20, 4e288);
 }
 
 TEST(BlackScholesGreeks, PutDeltaRetainsRepresentableTail) {

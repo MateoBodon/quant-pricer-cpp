@@ -1,5 +1,6 @@
 #include "quant/black_scholes.hpp"
 #include <algorithm>
+#include <limits>
 
 namespace quant::bs {
 namespace {
@@ -29,12 +30,35 @@ double deterministic_theta(double S, double K, double r, double q, double T, boo
     if (q == r) {
         return weight * ((S - K) * std::exp(-r * T)) * r;
     }
-    const double strike_pv = K * std::exp(-r * T);
+    const double strike_discount = std::exp(-r * T);
+    const double strike_pv = K * strike_discount;
     if (std::abs(weight) == 0.5) {
         // At the forward strike the two discounted legs are equal.
         return (weight * strike_pv) * (q - r);
     }
-    const double spot_pv = S * std::exp(-q * T);
+    const double spot_discount = std::exp(-q * T);
+    const double spot_pv = S * spot_discount;
+    // Even discounted legs can overflow when multiplied by unequal rates.
+    const auto needs_scaling = [](double rate, double pv) {
+        const double magnitude = std::abs(rate);
+        return magnitude > 1.0 && pv >= std::numeric_limits<double>::max() / magnitude;
+    };
+    if ((needs_scaling(q, spot_pv) || needs_scaling(r, strike_pv)) && std::isfinite(q) && std::isfinite(r) &&
+        std::isfinite(spot_pv) && std::isfinite(strike_pv)) {
+        // Scale both rates by the same power of two. Recover the rounding
+        // error of the second product when the two products nearly cancel.
+        const int shift = std::ilogb(std::max(std::abs(q), std::abs(r))) + 1;
+        const double a = std::scalbn(q, -shift);
+        const double b = std::scalbn(r, -shift);
+        const double rounded = b * strike_pv;
+        double difference = std::fma(a, spot_pv, -rounded) - std::fma(b, strike_pv, -rounded);
+        if (spot_discount == 1.0 && strike_discount == 1.0) {
+            // Both discounts rounded to one. Recover the lost forward carry
+            // in exp(-rT) * ((a*S - b*K) + a*S*expm1((r-q)*T)).
+            difference = std::fma(a * S, std::expm1((r - q) * T), difference);
+        }
+        return weight * std::scalbn(difference, shift);
+    }
     return weight * (q * spot_pv - r * strike_pv);
 }
 
