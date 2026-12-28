@@ -2,6 +2,12 @@
 
 ## 2026-12-28
 
+[Ticket 102](docs/tickets/ticket-102_exercise-tables.md) puts the exercise
+decision beside each payoff and pairs each grid price with its signed
+error in the [American exercise guide](docs/product/AMERICAN_EXERCISE.md).
+The [checks](docs/agent_runs/20261228_111638_ticket-102_exercise-tables/TESTS.md)
+cover the narrow layout and the unchanged numerical example.
+
 [Ticket 101](docs/agent_runs/20261228_050028_ticket-101_american-exercise/RESULTS.md) corrects American
 exercise decisions, the sampling unit and the grid boundary conditions.
 A one-year put worth 25 at exercise could return zero. The rule now
