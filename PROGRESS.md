@@ -2,6 +2,13 @@
 
 ## 2026-12-28
 
+[Ticket 101](docs/agent_runs/20261228_050028_ticket-101_american-exercise/RESULTS.md) corrects American
+exercise decisions, the sampling unit and the grid boundary conditions.
+A one-year put worth 25 at exercise could return zero. The rule now
+checks immediate exercise before valuing it on fresh paths.
+[Checks](docs/agent_runs/20261228_050028_ticket-101_american-exercise/TESTS.md) include a grid remap
+that preserved the price when currency units changed.
+
 A [follow-up to ticket-100](docs/agent_runs/20261228_004910_ticket-100_boundary-review/RESULTS.md)
 handles an extreme theta cancellation, adds direct unequal-rate tie checks
 and includes fractional vega in the wheel and Python-enabled FAST suites.

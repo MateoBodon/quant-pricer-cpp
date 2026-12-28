@@ -17,6 +17,12 @@ commands:
 
 ## Unreleased regression checks
 
+[American exercise](../docs/agent_runs/20261228_050028_ticket-101_american-exercise/RESULTS.md) now
+includes time zero. In the deterministic one-step check the price rose
+from zero to the exact payoff of 25. In a separate two-step tree the
+extra decision date adds 9 over the better endpoint. These are model
+identities. The historical benchmark snapshot below is unchanged.
+
 The [boundary review](../docs/agent_runs/20261228_004910_ticket-100_boundary-review/TESTS.md)
 adds five pairs of large-input call and put checks, two unequal-rate
 forward ties and an installed fractional vega check. Local FAST passed

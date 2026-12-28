@@ -5,6 +5,7 @@ Exercises every engine (bs, iv, mc, barrier, american, pde, digital, asian,
 lookback, heston, risk) to ensure argument parsing stays wired up and to boost
 coverage for src/main.cpp without re-implementing the CLI in C++ tests.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -13,7 +14,6 @@ import math
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any, Iterable, List
 
@@ -101,6 +101,67 @@ def assert_close(actual: float, expected: float, tol: float, msg: str) -> None:
 def assert_between(value: float, low: float, high: float, msg: str) -> None:
     if not (low <= value <= high):
         raise AssertionError(f"{msg}: {value} not in [{low}, {high}]")
+
+
+def smoke_american_contracts(cli: Path) -> None:
+    # Parse directly so a skipped regression must emit a JSON null.
+    def reject_constant(token: str) -> None:
+        raise AssertionError(f"Non-finite JSON constant {token}")
+
+    def price(*args: str) -> Any:
+        raw = run_cli_plain(cli, "american", *args, "--json")
+        return json.loads(raw, parse_constant=reject_constant)
+
+    base = ("put", "100", "125", "0.22314355131420976", "0", ".01", "1")
+    result = price("lsmc", *base, "16", "2", "17")
+    assert result["exercise_now"] is True
+    assert result["training_continuation"] < 25
+    assert result["price"] == 25 and result["std_error"] == 0
+    assert result["exercise_counts"] == [16, 0, 0]
+    assert result["training_units"] == result["evaluation_units"] == 16
+    assert result["condition_numbers"] == [None]
+    assert result["fit_used"] == [False] and result["fit_status"] == ["too_few_itm"]
+    assert result["antithetic"] is False
+    paired = price("lsmc", *base, "16", "1", str(2**64 - 1), "1")
+    assert paired["exercise_counts"] == [32, 0] and paired["antithetic"] is True
+    assert paired["fit_used"] == []
+    assert price("binomial", *base[:-2], "0", "1", "4")["price"] == 25
+    assert price("binomial", *base[:-1], "0", "4")["price"] == 25
+    assert price("psor", *base[:-1], "0", "17", "4", "3")["price"] == 25
+
+    # One sweep per date misses tolerance on some early steps. Both output
+    # modes must fail, even if the last time step meets tolerance.
+    capped = "american psor call 100 100 0 0 .2 1 81 50 4 1 0 0 1.5 1 .1".split()
+    for flags in ([], ["--json"]):
+        proc = subprocess.run(
+            [str(cli), *capped, *flags], capture_output=True, text=True
+        )
+        assert proc.returncode > 0 and "PSOR" in proc.stderr, proc
+        if not flags:
+            assert not proc.stdout, proc.stdout
+            continue
+        failed = json.loads(proc.stdout, parse_constant=reject_constant)
+        assert failed["price"] is None and failed["converged"] is False
+        assert failed["iterations"] == 50
+        assert 0 < failed["unconverged_steps"] < 50
+        assert math.isfinite(failed["max_residual"]) and failed["max_residual"] >= 0.1
+        assert math.isfinite(failed["last_iterate"])
+
+    for tail in (
+        ("16", "2"),  # --json is never a seed
+        ("-2", "2", "17"),
+        ("16", "2.5", "17"),
+        ("16", "2", str(2**64)),
+        ("16", "2", "17", "2"),
+        ("16", "2", "17", "1", "extra"),
+        ("1", "2", "17"),
+    ):
+        bad = subprocess.run(
+            [str(cli), "american", "lsmc", *base, *tail, "--json"],
+            capture_output=True,
+            text=True,
+        )
+        assert bad.returncode > 0 and bad.stderr and not bad.stdout, tail
 
 
 def smoke_cli(cli: Path) -> None:
@@ -240,6 +301,7 @@ def smoke_cli(cli: Path) -> None:
     assert abs(barrier_pde["delta"]) <= 1.0
 
     # American variants
+    smoke_american_contracts(cli)
     amer_binom = run_cli_json(
         cli,
         "american",
@@ -283,6 +345,10 @@ def smoke_cli(cli: Path) -> None:
         "1e-8",
     )
     assert amer_psor["iterations"] > 0
+    assert amer_psor["converged"] is True and amer_psor["unconverged_steps"] == 0
+    assert amer_psor["max_residual"] < 1e-8
+    assert math.isfinite(amer_psor["price"])
+    assert amer_psor["price"] == amer_psor["last_iterate"]
     amer_lsmc = run_cli_json(
         cli,
         "american",

@@ -19,6 +19,15 @@ commands:
 
 # Known Issues
 
+- **Corrected in source after v0.4.0** — A later exercise could exclude
+  a path from an earlier decision. The current [stopping rule](../docs/agent_runs/20261228_050028_ticket-101_american-exercise/RESULTS.md)
+  uses every eligible path and compares immediate exercise with the
+  training estimate. The fresh estimate can still fall below intrinsic
+  value through policy error or sampling noise.
+- **Finite grid** — A small PSOR residual can coexist with a poor price.
+  Vary the boundary, domain width, node count and time grid. A result
+  that failed to converge is available as a diagnostic iterate only.
+
 - **Fixed in source after v0.4.0** — Zero-volatility delta ignored carry,
   theta had the opposite calendar sign and C++ scalar put delta lost small tails.
   The revised source discounts deterministic flows before scaling. Extreme

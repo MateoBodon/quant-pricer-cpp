@@ -470,18 +470,29 @@ PYBIND11_MODULE(pyquant_pricer, m) {
 
     m.def("american_binomial", &quant::american::price_binomial_crr, py::arg("params"), py::arg("steps"));
 
+    using UpperBoundary = quant::pde::PdeParams::UpperBoundary;
+    py::enum_<UpperBoundary>(m, "UpperBoundary")
+        .value("Dirichlet", UpperBoundary::Dirichlet)
+        .value("Neumann", UpperBoundary::Neumann);
+
     py::class_<quant::american::PsorParams>(m, "PsorParams")
         .def(py::init<>())
         .def_readwrite("base", &quant::american::PsorParams::base)
         .def_readwrite("grid", &quant::american::PsorParams::grid)
         .def_readwrite("log_space", &quant::american::PsorParams::log_space)
+        .def_readwrite("upper_boundary", &quant::american::PsorParams::upper_boundary)
+        .def_readwrite("stretch", &quant::american::PsorParams::stretch)
         .def_readwrite("omega", &quant::american::PsorParams::omega)
         .def_readwrite("max_iterations", &quant::american::PsorParams::max_iterations)
         .def_readwrite("tolerance", &quant::american::PsorParams::tolerance)
         .def_readwrite("use_rannacher", &quant::american::PsorParams::use_rannacher);
 
     py::class_<quant::american::PsorResult>(m, "PsorResult")
-        .def_readonly("price", &quant::american::PsorResult::price)
+        .def_property_readonly("price", &quant::american::PsorResult::checked_price,
+                               "Raises RuntimeError if any time step missed tolerance.")
+        .def_readonly("last_iterate", &quant::american::PsorResult::price)
+        .def_readonly("converged", &quant::american::PsorResult::converged)
+        .def_readonly("unconverged_steps", &quant::american::PsorResult::unconverged_steps)
         .def_readonly("total_iterations", &quant::american::PsorResult::total_iterations)
         .def_readonly("max_residual", &quant::american::PsorResult::max_residual);
 
@@ -493,11 +504,43 @@ PYBIND11_MODULE(pyquant_pricer, m) {
         .def_readwrite("num_paths", &quant::american::LsmcParams::num_paths)
         .def_readwrite("seed", &quant::american::LsmcParams::seed)
         .def_readwrite("num_steps", &quant::american::LsmcParams::num_steps)
-        .def_readwrite("antithetic", &quant::american::LsmcParams::antithetic);
+        .def_readwrite("antithetic", &quant::american::LsmcParams::antithetic)
+        .def_readwrite("ridge_lambda", &quant::american::LsmcParams::ridge_lambda)
+        .def_readwrite("itm_moneyness_eps", &quant::american::LsmcParams::itm_moneyness_eps)
+        .def_readwrite("min_itm", &quant::american::LsmcParams::min_itm);
+
+    using Diagnostics = quant::american::LsmcDiagnostics;
+    py::class_<Diagnostics>(m, "LsmcDiagnostics")
+        .def_readonly("itm_counts", &Diagnostics::itm_counts)
+        .def_readonly("regression_counts", &Diagnostics::regression_counts)
+        .def_property_readonly("condition_numbers",
+                               [](const Diagnostics& d) {
+                                   py::list result;
+                                   for (double c : d.condition_numbers) {
+                                       if (std::isfinite(c))
+                                           result.append(c);
+                                       else
+                                           result.append(py::none());
+                                   }
+                                   return result;
+                               })
+        .def_readonly("fit_used", &Diagnostics::fit_used)
+        .def_readonly("fit_status", &Diagnostics::fit_status)
+        .def_readonly("exercise_now", &Diagnostics::exercise_now)
+        .def_readonly("deterministic", &Diagnostics::deterministic)
+        .def_readonly("training_units", &Diagnostics::training_units)
+        .def_readonly("evaluation_units", &Diagnostics::evaluation_units)
+        .def_readonly("antithetic", &Diagnostics::antithetic)
+        .def_readonly("exercise_counts", &Diagnostics::exercise_counts)
+        .def_readonly("training_continuation", &Diagnostics::training_continuation)
+        .def_readonly("wait_value", &Diagnostics::wait_value)
+        .def_readonly("wait_std_error", &Diagnostics::wait_std_error);
 
     py::class_<quant::american::LsmcResult>(m, "LsmcResult")
         .def_readonly("price", &quant::american::LsmcResult::price)
-        .def_readonly("std_error", &quant::american::LsmcResult::std_error);
+        .def_readonly("std_error", &quant::american::LsmcResult::std_error,
+                      "Sampling error conditional on the fitted exercise policy.")
+        .def_readonly("diagnostics", &quant::american::LsmcResult::diagnostics);
 
     m.def("american_lsmc", &quant::american::price_lsmc, py::arg("params"));
 
