@@ -457,6 +457,7 @@ int main(int argc, char** argv) {
                 std::cout << ",";
                 emit_stat("gamma_lrm", greeks->gamma_lrm);
                 std::cout << ",";
+                // Keep the historical JSON key for readers of earlier releases.
                 emit_stat("gamma_pathwise", greeks->gamma_mixed);
                 std::cout << ",";
                 emit_stat("theta", greeks->theta);
@@ -480,7 +481,7 @@ int main(int argc, char** argv) {
                 print_stat("  Delta", greeks->delta);
                 print_stat("  Vega", greeks->vega);
                 print_stat("  Gamma (LR)", greeks->gamma_lrm);
-                print_stat("  Gamma (pathwise)", greeks->gamma_mixed);
+                print_stat("  Gamma (mixed)", greeks->gamma_mixed);
                 print_stat("  Theta", greeks->theta);
             }
         }

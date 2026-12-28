@@ -2,8 +2,8 @@
 """
 Build a single source of truth for headline metrics directly from committed
 artifacts. The script is intentionally defensive: if an artifact is missing or
-its schema shifts, the corresponding block is marked `missing` or
-`parse_error`, and the script exits non-zero after emitting actionable errors.
+its schema shifts, the script reports the error and exits before replacing
+a prior receipt.
 
 Outputs (default paths under docs/artifacts/):
   - metrics_summary.json (structured, machine-readable)
@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Tuple
 
+import frozen_regression
 import numpy as np
 import pandas as pd
 from manifest_utils import (
@@ -180,10 +181,13 @@ def _required_path(name: str, artifacts_root: Path) -> Path:
     return artifacts_root / _required_artifact(name).relative_path
 
 
-def _validate_required_artifacts(artifacts_root: Path) -> List[str]:
+def _validate_required_artifacts(artifacts_root: Path, wrds_parent: Path) -> List[str]:
     errors: List[str] = []
     for req in REQUIRED_ARTIFACTS:
-        path = artifacts_root / req.relative_path
+        parent = (
+            wrds_parent if req.relative_path.parent == Path("wrds") else artifacts_root
+        )
+        path = parent / req.relative_path
         if not path.exists():
             hint = f"expected {req.kind}"
             if req.required_columns:
@@ -682,7 +686,14 @@ def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(
         description="Generate artifact-derived metrics snapshot"
     )
-    ap.add_argument("--artifacts", type=Path, default=ARTIFACTS_ROOT)
+    inputs = ap.add_mutually_exclusive_group()
+    inputs.add_argument("--artifacts", type=Path, default=ARTIFACTS_ROOT)
+    inputs.add_argument(
+        "--frozen-regression",
+        action="store_true",
+        help="Use the four pinned sample CSVs with the checked-in numerical checks. "
+        "Requires separate output files and leaves the manifest untouched.",
+    )
     ap.add_argument("--manifest", type=Path, default=MANIFEST_PATH)
     ap.add_argument("--output-json", type=Path, default=None)
     ap.add_argument("--output-md", type=Path, default=None)
@@ -692,7 +703,9 @@ def parse_args() -> argparse.Namespace:
     return ap.parse_args()
 
 
-def build_summary(artifacts_root: Path, manifest_path: Path) -> Dict[str, Any]:
+def build_summary(
+    artifacts_root: Path, manifest_path: Path, *, wrds_parent: Path | None = None
+) -> Dict[str, Any]:
     manifest_info = load_manifest() if manifest_path.exists() else {}
     git_sha = None
     try:
@@ -714,7 +727,7 @@ def build_summary(artifacts_root: Path, manifest_path: Path) -> Dict[str, Any]:
         "pde_order": pde_order_metrics(pde_path),
         "ql_parity": ql_parity_metrics(ql_parity_path),
         "benchmarks": benchmark_metrics(artifacts_root),
-        "wrds": wrds_metrics(artifacts_root),
+        "wrds": wrds_metrics(wrds_parent or artifacts_root),
     }
 
     return {
@@ -740,7 +753,31 @@ def main() -> None:
     json_out = (args.output_json or artifacts_root / "metrics_summary.json").resolve()
     md_out = (args.output_md or artifacts_root / "metrics_summary.md").resolve()
 
-    summary = build_summary(artifacts_root, manifest_path)
+    wrds_parent = artifacts_root
+    if args.frozen_regression:
+        if not args.output_json or not args.output_md:
+            raise SystemExit(
+                "Specify distinct --output-json and --output-md for frozen outputs"
+            )
+        frozen_regression.check_outputs(json_out, md_out)
+        if manifest_path != (ARTIFACTS_ROOT / "manifest.json").resolve():
+            raise SystemExit("The frozen snapshot requires the checked-in manifest")
+        receipt = load_manifest()
+        if receipt.get("git", {}).get("sha") != frozen_regression.RUN_SHA:
+            raise SystemExit("The frozen snapshot requires the original run's manifest")
+        wrds_parent = frozen_regression.checked_root().parent
+        args.skip_manifest = True
+    elif (artifacts_root / "wrds").resolve() == frozen_regression.ROOT:
+        raise SystemExit("Use --frozen-regression for the pinned sample")
+
+    # Do not overwrite a committed receipt when a new run lacks required inputs.
+    errors = _validate_required_artifacts(artifacts_root, wrds_parent)
+    if errors:
+        for err in errors:
+            print(f"[metrics_summary] ERROR: {err}", file=sys.stderr)
+        raise SystemExit(2)
+
+    summary = build_summary(artifacts_root, manifest_path, wrds_parent=wrds_parent)
     if json_out.exists():
         try:
             prior = json.loads(json_out.read_text())
@@ -772,12 +809,6 @@ def main() -> None:
                 "inputs": describe_inputs(inputs),
             },
         )
-
-    errors = _validate_required_artifacts(artifacts_root)
-    if errors:
-        for err in errors:
-            print(f"[metrics_summary] ERROR: {err}", file=sys.stderr)
-        raise SystemExit(2)
 
     print(f"Wrote {json_out}")
     print(f"Wrote {md_out}")

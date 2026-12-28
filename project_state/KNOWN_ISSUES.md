@@ -19,6 +19,15 @@ commands:
 
 # Known Issues
 
+- **Historical intervals.** The old Monte Carlo Greeks chart doubled
+  each arm of the interval. Use the [CSV](../docs/artifacts/mc_greeks_ci.csv)
+  for the recorded bounds. The CLI field `gamma_pathwise` represents a
+  mixed estimator. Future plots name it accordingly.
+- **Historical timing.** The PDE wall-time run reports calls worth
+  essentially zero in breach of a positive lower bound. The equal-time
+  comparison extrapolates replicate dispersion. See the
+  [record review](../docs/Results.md) before interpreting either series.
+
 - **Corrected in source after v0.4.0** — A later exercise could exclude
   a path from an earlier decision. The current [stopping rule](../docs/agent_runs/20261228_050028_ticket-101_american-exercise/RESULTS.md)
   uses every eligible path and compares immediate exercise with the

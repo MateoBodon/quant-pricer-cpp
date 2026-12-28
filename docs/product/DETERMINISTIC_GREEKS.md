@@ -146,6 +146,5 @@ directly at positive volatility. The portfolio path already did so.
 For a different way a price check can miss an error, see
 [fractional-day vega](FRACTIONAL_VEGA.md).
 
-OpenAI Codex implemented the corrections, wrote and reviewed the tests,
-ran the checks and prepared this guide. The published v0.4.0 timings
+Codex implemented and tested the sensitivity fixes. The v0.4.0 timings
 describe the earlier release.

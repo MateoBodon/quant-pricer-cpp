@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
+import frozen_regression
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ARTIFACTS_ROOT = REPO_ROOT / "docs" / "artifacts"
 LOCAL_ARTIFACTS_ROOT = REPO_ROOT / "artifacts" / "_local"
@@ -388,7 +390,11 @@ def render_markdown(payload: Dict[str, Any]) -> str:
     provenance = payload["provenance"]
     metrics = payload["metrics"]
     lines = [
-        "# WRDS real-data metrics export",
+        (
+            "# Synthetic regression metrics"
+            if provenance.get("data_mode") == "sample"
+            else "# WRDS real-data metrics export"
+        ),
         "",
         f"Generated: {payload['generated_at']}",
         "",
@@ -419,7 +425,13 @@ def main() -> None:
     ap = argparse.ArgumentParser(
         description="Export license-safe WRDS metrics from aggregated CSV artifacts."
     )
-    ap.add_argument(
+    inputs = ap.add_mutually_exclusive_group()
+    inputs.add_argument(
+        "--frozen-regression",
+        action="store_true",
+        help="Read the pinned synthetic regression CSVs with their original provenance.",
+    )
+    inputs.add_argument(
         "--wrds-root",
         default=None,
         help=(
@@ -467,13 +479,21 @@ def main() -> None:
     env_use_sample = os.environ.get("WRDS_USE_SAMPLE") == "1"
     use_sample = args.use_sample or env_use_sample
 
-    if args.wrds_root:
+    if args.frozen_regression:
+        if args.manifest or args.panel_id or args.git_sha or args.data_mode:
+            ap.error("Frozen regression provenance cannot be overridden")
+        wrds_root = frozen_regression.checked_root()
+        use_sample = True
+    elif args.wrds_root:
         wrds_root = _resolve_path(args.wrds_root)
     else:
         if use_sample:
             wrds_root = ARTIFACTS_ROOT / "wrds"
         else:
             wrds_root = LOCAL_WRDS_ROOT
+
+    if not args.frozen_regression and wrds_root.resolve() == frozen_regression.ROOT:
+        ap.error("Use --frozen-regression for the pinned sample")
 
     manifest_override = args.manifest or os.environ.get("QUANT_MANIFEST_PATH")
     if manifest_override:
@@ -493,8 +513,18 @@ def main() -> None:
     _validate_columns(pnl, "wrds_agg_pnl.csv")
     _validate_columns(comparison, "wrds_bs_heston_comparison.csv")
 
-    manifest = _load_manifest(manifest_path)
-    wrds_run = _find_wrds_run(manifest, wrds_root)
+    if args.frozen_regression:
+        # Use the original run's metadata even after a local pipeline refresh.
+        manifest_source = (
+            "https://github.com/MateoBodon/quant-pricer-cpp/blob/"
+            "56545f2696b7005e472392bfac7975f4cb6c3d13/docs/artifacts/manifest.json"
+        )
+        manifest = {"git": {"sha": frozen_regression.RUN_SHA}}
+        wrds_run = {"panel_id": frozen_regression.PANEL}
+    else:
+        manifest_source = _rel_or_abs(manifest_path)
+        manifest = _load_manifest(manifest_path)
+        wrds_run = _find_wrds_run(manifest, wrds_root)
 
     panel_id = args.panel_id or (wrds_run or {}).get("panel_id") or "unknown"
     trade_date_range = (wrds_run or {}).get("trade_date_range") or _date_range(
@@ -514,6 +544,12 @@ def main() -> None:
         data_mode = "sample"
     else:
         data_mode = (wrds_run or {}).get("data_mode") or _infer_data_mode(False)
+    if data_mode != "sample" and any(
+        row.get(key) == "sample"
+        for row in pricing.rows
+        for key in ("source_today", "source_next")
+    ):
+        ap.error("Sample pricing rows require sample provenance")
     machine_label = _machine_label(args.machine_label)
 
     metrics = build_metrics(pricing, oos, pnl, comparison)
@@ -535,13 +571,15 @@ def main() -> None:
             "oos_csv": _rel_or_abs(oos.path),
             "pnl_csv": _rel_or_abs(pnl.path),
             "comparison_csv": _rel_or_abs(comparison.path),
-            "manifest": _rel_or_abs(manifest_path),
+            "manifest": manifest_source,
         },
         "metrics": metrics,
     }
 
     out_path = _resolve_path(args.out or (LOCAL_WRDS_ROOT / "metrics_export.json"))
     out_md = _resolve_path(args.out_md or (LOCAL_WRDS_ROOT / "metrics_export.md"))
+    if args.frozen_regression:
+        frozen_regression.check_outputs(out_path.resolve(), out_md.resolve())
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_md.parent.mkdir(parents=True, exist_ok=True)
 

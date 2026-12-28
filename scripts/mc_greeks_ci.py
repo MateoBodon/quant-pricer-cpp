@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Generate Monte Carlo Greeks with 95% confidence intervals and persist CSV/PNG artifacts.
+Save Monte Carlo Greeks and their reported nominal 95% intervals as CSV and PNG.
 """
 from __future__ import annotations
 
@@ -54,8 +54,88 @@ def _run_cli_json(cli: Path, args: List[str]) -> Dict[str, Any]:
     return json.loads(output)
 
 
-def _confidence_band(std_error: float) -> float:
-    return 1.96 * std_error
+# Retain the existing CSV identifiers. quant_cli emits gamma_mixed under
+# gamma_pathwise, so the chart names the estimator separately.
+_GREEKS = {
+    "delta": "Delta",
+    "vega": "Vega",
+    "gamma_lrm": "Gamma (LRM)",
+    "gamma_pathwise": "Gamma (pathwise)",
+    "theta": "Theta",
+}
+
+
+def _check_stat(stat: Any, label: str, field: str = "value") -> None:
+    if not isinstance(stat, dict):
+        raise ValueError(f"Missing statistic for {label}")
+    for key in (field, "std_error", "ci_low", "ci_high"):
+        value = stat.get(key)
+        if type(value) not in (int, float) or not math.isfinite(value):
+            raise ValueError(f"Invalid {label}.{key}")
+    low, high, se = stat["ci_low"], stat["ci_high"], stat["std_error"]
+    if se < 0 or not low <= stat[field] <= high or (se == 0 and low != high):
+        raise ValueError(f"Invalid uncertainty for {label}")
+
+
+def _records(result: Dict[str, Any]) -> List[Dict[str, Any]]:
+    _check_stat(result, "price", "price")
+    greeks = result.get("greeks")
+    if not isinstance(greeks, dict):
+        raise ValueError("Missing Greeks payload")
+    records = []
+    for key, label in _GREEKS.items():
+        stats = greeks.get(key)
+        _check_stat(stats, key)
+        records.append(
+            {
+                "greek": label,
+                "estimate": stats["value"],
+                "std_error": stats["std_error"],
+                "ci_low": stats["ci_low"],
+                "ci_high": stats["ci_high"],
+            }
+        )
+    return records
+
+
+def _plot_intervals(df: pd.DataFrame, paths: int, seed: int):
+    # The CLI rounds each endpoint independently. Use the reported limits
+    # directly, including asymmetric intervals and intervals rounded to a point.
+    panels = (
+        (["delta"], "Price change per unit of spot"),
+        (["vega"], "Price change per unit of volatility (1.00)"),
+        (["gamma_lrm", "gamma_pathwise"], "Delta change per unit of spot"),
+        (["theta"], "Price change per year of elapsed time"),
+    )
+    fig, axes = plt.subplots(
+        4,
+        1,
+        figsize=(8, 6.5),
+        layout="constrained",
+        gridspec_kw={"height_ratios": [1, 1, 1.6, 1]},
+    )
+    fig.suptitle(
+        f"Monte Carlo Greeks  ·  {paths:,} antithetic pairs  ·  seed {seed}\n"
+        "Nominal 95% intervals  ·  Rounded CLI bounds  ·  Separate scales",
+        fontsize=13,
+    )
+    indexed = df.set_index("greek")
+    for ax, (keys, unit) in zip(axes, panels):
+        frame = indexed.loc[[_GREEKS[key] for key in keys]]
+        labels = [
+            "Gamma (mixed)" if key == "gamma_pathwise" else _GREEKS[key] for key in keys
+        ]
+        y = list(range(len(keys)))
+        ax.hlines(y, frame["ci_low"], frame["ci_high"], color="#27725b", linewidth=2)
+        ax.plot(frame["estimate"], y, "o", color="#163f35")
+        ax.set_yticks(y, labels)
+        ax.set_ylim(len(keys) - 0.5, -0.5)
+        ax.set_xlabel(unit, fontsize=9)
+        ax.grid(axis="x", color="#d8dfdc", linewidth=0.7)
+        ax.set_axisbelow(True)
+        ax.tick_params(length=0)
+        ax.spines[:].set_visible(False)
+    return fig
 
 
 def main() -> None:
@@ -82,9 +162,6 @@ def main() -> None:
 
     scenario_config, tolerance_config, provenance = load_protocol_configs(
         args.scenario_grid, args.tolerances
-    )
-    protocol_entry = record_protocol_manifest(
-        scenario_config, tolerance_config, provenance
     )
     grid = select_grid_block(scenario_config, "mc_greeks_ci", args.fast)
 
@@ -122,54 +199,29 @@ def main() -> None:
         "--json",
     ]
     result = _run_cli_json(cli, cmd)
-    greeks = result.get("greeks", {})
-    if not greeks:
-        raise SystemExit(
-            "quant_cli did not return Greeks payload; ensure build enables Greeks"
-        )
-
-    records = []
-    ordering = [
-        ("delta", "Delta"),
-        ("vega", "Vega"),
-        ("gamma_lrm", "Gamma (LRM)"),
-        ("gamma_pathwise", "Gamma (pathwise)"),
-        ("theta", "Theta"),
-    ]
-    for key, label in ordering:
-        stats = greeks.get(key)
-        if not stats:
-            continue
-        records.append(
-            {
-                "greek": label,
-                "estimate": float(stats.get("value", 0.0)),
-                "std_error": float(stats.get("std_error", 0.0)),
-                "ci_low": float(stats.get("ci_low", 0.0)),
-                "ci_high": float(stats.get("ci_high", 0.0)),
-            }
-        )
-
-    if not records:
-        raise SystemExit("No Greeks were recorded in CLI output")
+    try:
+        records = _records(result)
+        expected = {
+            "paths": paths,
+            "seed": seed,
+            "steps": steps,
+            "rng": "counter",
+            "antithetic": 1,
+        }
+        if paths < 2 or any(
+            result.get(key) != value for key, value in expected.items()
+        ):
+            raise ValueError(
+                "CLI run metadata does not match the requested antithetic run"
+            )
+    except (ValueError, OverflowError) as exc:
+        raise SystemExit(f"Invalid quant_cli result: {exc}") from exc
 
     df = pd.DataFrame(records)
     csv_path = Path(args.csv)
-    csv_path.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(csv_path, index=False, float_format="%.8f")
-
     fig_path = Path(args.output)
-    fig_path.parent.mkdir(parents=True, exist_ok=True)
-    fig, ax = plt.subplots(figsize=(7.0, 4.2))
-    ci = [2.0 * _confidence_band(err) for err in df["std_error"]]
-    ax.bar(df["greek"], df["estimate"], yerr=ci, capsize=6, color="#1f77b4")
-    ax.axhline(0.0, color="#444444", linewidth=0.8, linestyle="--", alpha=0.6)
-    ax.set_ylabel("Estimate")
-    ax.set_title(f"MC Greeks ±95% CI (paths={paths:,}, seed={seed})")
-    ax.grid(True, axis="y", linestyle=":", alpha=0.5)
-    fig.tight_layout()
-    fig.savefig(fig_path, dpi=180)
-    plt.close(fig)
+    if csv_path.resolve() == fig_path.resolve():
+        raise SystemExit("Choose distinct CSV and figure paths")
 
     tol = tolerance_config.get("mc_greeks_ci", {})
     max_std_error = float(df["std_error"].max())
@@ -177,6 +229,19 @@ def main() -> None:
     if "max_std_error" in tol:
         std_error_ok = max_std_error <= float(tol["max_std_error"])
 
+    fig = _plot_intervals(df, paths, seed)
+    try:
+        fig_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(fig_path, dpi=180)
+    finally:
+        plt.close(fig)
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    # Preserve the CLI's reported values, including sub-1e-8 bounds.
+    df.to_csv(csv_path, index=False)
+
+    protocol_entry = record_protocol_manifest(
+        scenario_config, tolerance_config, provenance
+    )
     payload = {
         "command": shlex.join([str(cli), *[str(arg) for arg in cmd]]),
         "paths": paths,
@@ -187,8 +252,8 @@ def main() -> None:
         "csv": str(csv_path),
         "figure": str(fig_path),
         "records": records,
-        "price": float(result.get("price", math.nan)),
-        "std_error": float(result.get("std_error", math.nan)),
+        "price": float(result["price"]),
+        "std_error": float(result["std_error"]),
         "max_std_error": max_std_error,
         "protocol": protocol_entry,
         "tolerances": tol,

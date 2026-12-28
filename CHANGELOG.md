@@ -23,6 +23,15 @@
   unfinished solves. Use `checked_price()` in C++. Python's `.price` raises
   for an unfinished solve. The CLI exits unsuccessfully and uses a null
   JSON price. C++ callers should rebuild against the new result types.
+- Greek plots now use the reported interval endpoints on separate scales
+  for different units. The CLI keeps `gamma_pathwise` as the JSON key for
+  the mixed gamma estimator. Correct the method labels in the reference.
+- Read the archived sample explicitly with `--frozen-regression`.
+  The regression readers require four unchanged inputs. Source packages
+  exclude data, generated calculations and coverage reports.
+- The API site now links to the current guides. Retire superseded plots
+  and coverage pages from the current tree. The original release and its
+  numerical receipts remain available.
 
 - Prevent further deterministic theta overflow when the discounted legs
   fit individually but multiplying them by the rates does not. Add direct

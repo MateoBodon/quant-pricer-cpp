@@ -1,40 +1,56 @@
-# Contributing
+# Contributing to quant-pricer-cpp
 
-Thanks for your interest in improving quant-pricer-cpp! This project values correctness, reproducibility, and small, focused changes.
+Start with a case whose answer you know. For example, a two-step put
+can be worth more than either immediate exercise or holding to expiry.
+[The worked example](docs/product/AMERICAN_EXERCISE.md) gives the
+stopping rule and both comparisons.
 
-## Build
+## Build and test
 
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
+Use a fresh checkout with submodules, CMake and a C++20 compiler.
+The [README](README.md) gives the shorter Python check against a fixed
+source revision. For development on your own branch, use the current
+tree, including the scripts, tests and regression inputs.
+
+```sh
+git submodule update --init --recursive
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DPython3_EXECUTABLE="$(command -v python)"
+cmake --build build --target unit_tests quant_cli
+ctest --test-dir build -L FAST --output-on-failure
 ```
 
-## Tests
+Use a build directory outside any existing build when changing the
+compiler or OpenMP settings. To include the Python binding
+checks, install `pybind11`, append `-DQUANT_ENABLE_PYBIND=ON` and
+`-Dpybind11_DIR="$(python -m pybind11 --cmakedir)"` to the CMake
+configuration command and build the `pyquant_pricer` target too.
+The [validation guide](docs/Validation.md) covers the installed package.
+The FAST checks use local inputs. Leave account-dependent tests disabled.
 
-```bash
-pip install -r requirements-dev.txt
-ctest --test-dir build --output-on-failure
-```
+## Keep the evidence reproducible
 
-## Validation artifacts
+Run `python tests/test_data_policy_fast.py` after changing a data reader.
+The [frozen regression checks](data/regression/README.md) keep sample
+inputs separate from new outputs. Never commit restricted data.
 
-```bash
-./scripts/reproduce_all.sh
-ls -1 docs/artifacts
-```
+The full reproduction script replaces generated files under
+`docs/artifacts`. Reserve it for a deliberate refresh in a disposable
+checkout. Preserve the previous manifest and measurements for comparison.
+The [results guide](docs/Results.md) explains what the published records
+can support.
 
-## Coding style
+## Propose a change
 
-- C++20, prefer explicit over implicit conversions
-- Keep headers self-contained under `include/quant/`
-- Add unit tests for new features
-- Run benchmarks for perf-sensitive changes
-- Use the provided formatting helpers before sending a PR:
-  - `pre-commit install` (run once) to enable git hooks
-  - `make format` to apply Black, isort, clang-format, and whitespace fixers
+Keep headers self-contained and prefer explicit conversions. Add a test
+that fails on the old behavior. For a timing claim, hold the workload,
+host and build settings fixed and report the spread of repeated runs.
+Run `pre-commit run --files` followed by the changed filenames to apply
+the configured formatters. Review their edits before committing.
 
-## Pull requests
-
-- Keep commits small with clear messages
-- Include rationale and validation (tests/benchmarks/artifacts)
-- Avoid unrelated refactors in the same PR
+Describe the affected contract, give the commands you ran and report
+failures and skips. The [repository instructions](AGENTS.md) cover the
+branch name, run record and changelog.

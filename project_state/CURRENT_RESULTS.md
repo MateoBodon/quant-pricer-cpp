@@ -41,6 +41,13 @@ Source: `docs/artifacts/metrics_summary.md` (generated at **2026-01-25T21:13:43.
 Results commit SHA: `653b9e8e07364e5c682dabed5bae856a850c1136`.
 Manifest git SHA recorded in snapshot: `653b9e8e07364e5c682dabed5bae856a850c1136` (code SHA captured in `docs/artifacts/manifest.json` at snapshot time).
 
+The statuses and field names below reproduce the historical summary.
+“OK” means the summary could read its inputs. In particular, the QMC
+ratio uses projected replicate dispersion. The label “RMSE” does not
+establish accuracy against an independent reference. The nominal
+interval endpoints in the Greeks CSV remain unchanged. See the
+[assessment of these records](../docs/Results.md).
+
 Status overview (from `docs/artifacts/metrics_summary.md`):
 - tri engine agreement: ok
 - qmc vs prng equal time: ok
@@ -80,21 +87,19 @@ These are deterministic Black-Scholes valuation/stress claims only. They do not
 support a forecast, market-risk model, hedge, P&L, return, or trading claim.
 
 ## Key artifact locations
-- Validation figures + CSVs: `docs/artifacts/` (tri-engine, QMC vs PRNG, PDE order, MC Greeks, Heston QE, etc.).
+- Historical numerical tables and selected plots: `docs/artifacts/`.
 - Manifest metadata: `docs/artifacts/manifest.json`.
 - Metrics snapshot: `docs/artifacts/metrics_summary.md` and `docs/artifacts/metrics_summary.json`.
-- Real-data SSVI temporal confirmation: `docs/artifacts/ssvi_temporal_holdout_v1_summary.json`.
-- Native C++ SSVI benchmark: `docs/artifacts/ssvi_cpp_benchmark_v1.json`.
-- Aggregate OptionMetrics SSVI robustness canary: `docs/artifacts/optionmetrics_ssvi_robustness_canary_v1.json`.
-- Multi-date aggregate OptionMetrics SSVI robustness: `docs/artifacts/optionmetrics_ssvi_multidate_robustness_v1.json`.
-- SSVI calibration-stability monitor status: `docs/artifacts/ssvi_calibration_stability_status_v1.json`.
 - Portfolio-risk product hub: `docs/product/DERIVATIVES_SYSTEM_HUB.md`.
 - Independent portfolio/QuantLib parity: `docs/artifacts/portfolio_risk_quantlib_parity_v1.json`.
 - Installed-wheel performance/resource receipt: `docs/artifacts/portfolio_risk_benchmark_v1.json`.
 - v0.4.0 wheel/sdist release receipt: `docs/artifacts/portfolio_risk_release_v040.json`.
-- WRDS aggregated outputs (if present): `docs/artifacts/wrds/`.
-- Validation bundle: `docs/validation_pack.zip`.
+- Original Black–Scholes sample outputs: [regression inputs](../data/regression/README.md).
+- Fresh sample runs can write `docs/artifacts/wrds/` and a local validation archive.
 
-## Notes
-- This update refreshed the metrics snapshot; artifact blocks remain from the latest committed sample bundle run.
-- Narrative results live in `docs/Results.md`, `docs/Validation*.md`, and `docs/WRDS_Results.md` (sample bundle).
+## Reading the snapshot
+
+The manifest and metric fields retain the original paths. Sample dates
+are test labels. They cannot support market claims. For the method and
+limits see [validation](../docs/Validation.md) and the
+[sample guide](../docs/WRDS_Results.md).

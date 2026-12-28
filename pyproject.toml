@@ -5,7 +5,7 @@ build-backend = "scikit_build_core.build"
 [project]
 name = "pyquant-pricer"
 version = "0.4.0"
-description = "Production-grade derivatives pricing, portfolio risk, and stress APIs in C++ and Python"
+description = "Option pricing, portfolio sensitivities and scenario analysis in C++ and Python"
 readme = "README.md"
 authors = [{ name = "Mateo Bodon" }]
 license = { file = "LICENSE" }
@@ -38,6 +38,14 @@ sdist.exclude = [
   ".project-os/**",
   "artifacts",
   "artifacts/**",
+  "data",
+  "data/**",
+  "wrds_pipeline/sample_data",
+  "wrds_pipeline/sample_data/**",
+  "docs/artifacts",
+  "docs/artifacts/**",
+  "docs/coverage",
+  "docs/coverage/**",
   "docs/agent_runs",
   "docs/agent_runs/**",
   "docs/_archive",

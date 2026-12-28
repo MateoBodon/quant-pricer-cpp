@@ -9,6 +9,14 @@ checks immediate exercise before valuing it on fresh paths.
 [Checks](docs/agent_runs/20261228_050028_ticket-101_american-exercise/TESTS.md) include a grid remap
 that preserved the price when currency units changed.
 
+The [guide](docs/product/AMERICAN_EXERCISE.md) gives the exact two-step
+example. The [numerical records](docs/Results.md) flag the doubled Greek
+intervals and a timing run with invalid prices. The plotting code now
+uses the reported endpoints. Four frozen sample tables moved into
+[regression inputs](data/regression/README.md). Source distributions
+exclude data and generated reports. The original manifest and numerical
+records describe the earlier run.
+
 A [follow-up to ticket-100](docs/agent_runs/20261228_004910_ticket-100_boundary-review/RESULTS.md)
 handles an extreme theta cancellation, adds direct unequal-rate tie checks
 and includes fractional vega in the wheel and Python-enabled FAST suites.

@@ -116,7 +116,7 @@ details p{max-width:78ch}
   <p>Change spot and hold all other inputs fixed. Repriced P&amp;L equals the change in option price times quantity. Delta P&amp;L equals the original position delta times the spot move. Only the starting positions come from the test grid. The spot moves illustrate the difference between the two calculations.</p>
   <p>At an exact tie, the corrected API uses midpoint slopes for delta, theta and rho. Vega takes its right derivative. Gamma has no finite value there, so the API returns zero. This convention is for positive time remaining.</p>
 </details>
-<footer>Codex developed this local JavaScript illustration of the corrected C++ formulas at <code>fd52fa42d2c1</code>. It runs independently of the pricing library. The v0.4.0 release predates the fix. The examples use synthetic inputs.</footer>
+<footer>This calculator evaluates the formulas in JavaScript. The C++ correction followed the v0.4.0 release. <a href="https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/product/DETERMINISTIC_GREEKS.md">Derivation and library tests</a></footer>
 </main>
 <script>
 'use strict';

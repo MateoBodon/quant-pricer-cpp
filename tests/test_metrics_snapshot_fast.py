@@ -11,6 +11,8 @@ import json
 import math
 import re
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 from typing import Dict
 
@@ -35,14 +37,17 @@ REQUIRED_KEYS = [
 FLOAT_RE = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 
 
-def run_snapshot() -> None:
+def run_snapshot(directory: Path) -> None:
     cmd = [
-        "python3",
+        sys.executable,
         str(REPO_ROOT / "scripts" / "generate_metrics_summary.py"),
-        "--artifacts",
-        str(ARTIFACTS),
+        "--frozen-regression",
         "--manifest",
-        str(ARTIFACTS / "manifest.json"),
+        str(MANIFEST_OUT),
+        "--output-json",
+        str(directory / "metrics_summary.json"),
+        "--output-md",
+        str(directory / "metrics_summary.md"),
     ]
     subprocess.run(cmd, check=True, cwd=REPO_ROOT)
 
@@ -246,21 +251,32 @@ def test_snapshot_outputs_exist_and_parse() -> None:
         )
     committed_summary = load_json(JSON_OUT)
     assert_current_results_matches_snapshot(committed_summary)
-    original_json = JSON_OUT.read_bytes()
-    original_md = MD_OUT.read_bytes()
-    original_manifest = MANIFEST_OUT.read_bytes()
-    try:
-        run_snapshot()
-        if not JSON_OUT.exists():
-            raise AssertionError("metrics_summary.json not created")
-        if not MD_OUT.exists():
-            raise AssertionError("metrics_summary.md not created")
-        summary = load_json(JSON_OUT)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        run_snapshot(tmp)
+        summary = load_json(tmp / "metrics_summary.json")
         assert_status_blocks(summary)
-    finally:
-        JSON_OUT.write_bytes(original_json)
-        MD_OUT.write_bytes(original_md)
-        MANIFEST_OUT.write_bytes(original_manifest)
+        if (
+            "sample bundle regression harness"
+            not in (tmp / "metrics_summary.md").read_text()
+        ):
+            raise AssertionError("Missing regression label")
+        block = summary["metrics"]["wrds"]
+        if (
+            block["status"] != "ok"
+            or block["bundle"] != "sample bundle regression harness"
+        ):
+            raise AssertionError("Expected the frozen sample")
+        for label in ("pricing", "oos", "pnl"):
+            expected = committed_summary["metrics"]["wrds"][label]["metrics"]
+            actual = block[label]["metrics"]
+            if actual.keys() != expected.keys() or not all(
+                math.isclose(value, expected[key], rel_tol=1e-12, abs_tol=1e-14)
+                for key, value in actual.items()
+            ):
+                raise AssertionError(f"Regression metrics changed for {label}")
+            if block[label]["source"] != f"data/regression/wrds/wrds_agg_{label}.csv":
+                raise AssertionError(f"Wrong {label} source")
 
 
 if __name__ == "__main__":

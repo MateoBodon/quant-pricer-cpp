@@ -1,14 +1,13 @@
 cff-version: 1.2.0
 title: "quant-pricer-cpp"
-message: "If you use this software, please cite it as below."
+message: "Please cite the exact source revision you used. The commit below implements the exercise and sensitivity checks in the README."
 type: software
 authors:
   - family-names: Bodon
     given-names: Mateo
 repository-code: "https://github.com/MateoBodon/quant-pricer-cpp"
 license: MIT
-version: 0.2.0
-date-released: 2025-10-05
+commit: "8b55b3e4f27e6aeac5667232a7e6b74dcc1c128b"
 keywords:
   - Monte Carlo
   - Quasi-Monte Carlo

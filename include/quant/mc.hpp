@@ -60,15 +60,16 @@ McResult price_european_call(const McParams& p);
 /// Monte Carlo Greeks result (mean/SE/CI per estimator).
 struct GreeksResult {
     McStatistic delta;       // pathwise
-    McStatistic vega;        // pathwise
+    McStatistic vega;        // likelihood-ratio
     McStatistic gamma_lrm;   // likelihood-ratio
     McStatistic gamma_mixed; // mixed (pathwise × LR)
     McStatistic theta;       // finite-difference in time with common RNG
 };
 
 /// Monte Carlo Greeks under GBM.
-/// - Delta, Vega: pathwise estimators
-/// - Gamma: exposes both pure LRM and the lower-variance mixed estimator
+/// - Delta: pathwise estimator
+/// - Vega: likelihood-ratio estimator at positive volatility
+/// - Gamma: likelihood-ratio and mixed estimators
 /// - Theta: finite-difference in time using common random numbers
 GreeksResult greeks_european_call(const McParams& p);
 

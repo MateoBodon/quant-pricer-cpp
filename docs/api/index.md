@@ -1,41 +1,43 @@
 # quant-pricer-cpp
 
-The C++20 library prices options and measures how their value changes.
-For a book of European calls and puts, start with the
-[portfolio contract](../product/DERIVATIVES_SYSTEM_HUB.md) for position columns,
-units, shocks and benchmark workloads.
+Exercising a put today pays **25**. Committing to hold it until expiry
+is worth **24** today. Why would anyone wait?
 
-- **Price a book.** Use `quant::portfolio::price_risk` in C++ or
-  `bs_portfolio_risk` in Python for prices and local sensitivities.
-- **Reprice a shock.** Use `quant::portfolio::scenario_pnl` in C++ or
-  `bs_portfolio_scenarios` in Python for the change in value.
+The holder can decide again next year. In the [two-step tree](../product/AMERICAN_EXERCISE.md),
+the stock either halves or doubles. Exercise after the fall and wait
+after the rise. That choice raises the put's value to **34**.
+The [build instructions](../../README.md) include a Python example
+that checks each decision against the C++ price.
 
-## When a price check passes
+## When the price is right and the hedge is wrong
 
-At zero volatility a one-year call with spot 98, strike 100, rate 5% and
-dividend yield 1% has a forward just under 102. The v0.4.0 release
-priced the call correctly but returned zero delta. Raising spot to 99
-adds about 0.99005 to the price.
+Take a one-year call at zero volatility. Spot is 98, strike is 100,
+the interest rate is 5% and the dividend yield is 1%. The stock starts
+below the strike but will finish above it. Raising spot to 99 adds
+0.99005 to the price. The v0.4.0 library returned a delta of zero.
 
 @image html forward-boundary.svg "The call starts to gain value at spot 96.08. Its slope at 98 is 0.99005."
 
 [Move spot across the boundary](https://mateobodon.com/work/quant-pricer)
-to compare a linear estimate with the change in price.
-The [zero-volatility guide](../product/DETERMINISTIC_GREEKS.md) explains
-the correction, the exact forward tie and two ways calendar theta can
-overflow. The [fractional-day test](../product/FRACTIONAL_VEGA.md)
-shows how a deliberately rounded maturity changes vega while leaving
-prices intact. The [README](../../README.md) identifies the source
-revision and build commands.
+or [derive the corrected sensitivities](../product/DETERMINISTIC_GREEKS.md).
+With positive volatility, the [time left to expiry](../product/FRACTIONAL_VEGA.md)
+helps explain why two otherwise similar positions can have different vegas.
 
-## Explore the library
+## Price a book
 
-- `quant::bs` gives analytic Black–Scholes prices, Greeks and implied volatility.
-- `quant::mc` includes counter-based random numbers, Sobol sequences and
-  Brownian bridges. `quant::pde` provides finite-difference solvers.
-- `quant::heston` includes analytic pricing and an experimental simulation
-  with a known variance update error. Use the analytic method for reference.
-  Separate namespaces cover barriers, Asians and early exercise.
+Use `quant::portfolio::price_risk` or Python’s `bs_portfolio_risk` for
+local sensitivities. For a shock large enough to cross a strike, reprice
+with `quant::portfolio::scenario_pnl` or `bs_portfolio_scenarios`.
+The [portfolio guide](../product/DERIVATIVES_SYSTEM_HUB.md) gives column
+order, units and signs.
 
-Run `doxygen Doxyfile` at the repository root to build the C++ reference
-under `docs/html/`.
+## Check a numerical result
+
+A solver can meet its tolerance and still overprice a call by 31%.
+The [validation guide](../Validation.md) shows what a finer grid changes.
+The [results](../Results.md) explain which archived comparisons hold.
+The experimental Heston simulation has a known variance update error.
+Use the analytic method as the reference.
+
+Codex implemented and checked the exercise and sensitivity corrections
+and prepared the current guides.

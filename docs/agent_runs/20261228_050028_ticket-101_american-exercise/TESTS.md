@@ -27,3 +27,25 @@ cleanup in the CLI test, that test passed again in both builds.
 These checks use the software's model assumptions. A valid exercise
 policy can still be suboptimal. The reported standard error is not an
 error bound on the true American price.
+
+## Integration checks
+
+The standard Release build without Python bindings passed 90 FAST checks
+and all seven SLOW checks. One FAST check of thread invariance skipped.
+The installed-wheel check first caught missing analytic batch input
+columns and the worker budget in the README. Restoring that contract
+resolved the failure. A source archive rebuilt into a wheel, and its
+installed suite and additional exercise checks passed on macOS arm64.
+These are local builds, with no new release or timing claim.
+
+The plotting test compares the five marker positions and all ten
+endpoints with the committed CSV. The sample checks read the four
+frozen inputs under the tracked data guard. An as-of failure previously
+left intermediate files under the documentation tree. Both failure
+cases now run with disposable output paths. The default export test
+also uses its own copy, leaving existing local exports alone.
+
+The staged build excluded three top-level CSVs not needed for the checks.
+All tracked data inputs present in the isolated checkout passed the
+repository policy test. The source distribution excludes data, generated
+artifacts and coverage reports. No third-party data was obtained.

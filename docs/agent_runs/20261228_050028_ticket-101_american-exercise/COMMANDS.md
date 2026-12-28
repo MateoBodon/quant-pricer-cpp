@@ -35,3 +35,28 @@ last checks a small currency unit with an absolute solver tolerance.
 ./build/quant_cli american binomial put 100 125 0.22314355131420976 0 0.6931471805599453 2 2 --json
 ./build/quant_cli american psor put 5e-9 1e-8 .05 0 .2 1 81 50 4 1 0 0 1.5 8000 1e-18 --json
 ```
+
+## Reader and package checks
+
+In a separate checkout with the development requirements, use a
+Python 3.12 environment with `build` installed. Run the packaging
+commands in a fresh directory tree without old archives or wheels.
+
+```sh
+python tests/test_data_policy_fast.py
+python tests/test_python_sdist_release_fast.py
+ctest --test-dir build -L FAST --output-on-failure -j 1
+ctest --test-dir build -L SLOW --output-on-failure -j 1
+python -m build --sdist --outdir ../packages
+python python/scripts/validate_sdist.py ../packages/*.tar.gz
+python -m pip wheel ../packages/*.tar.gz --no-deps --wheel-dir ../packages
+python -m pip install ../packages/*.whl
+python -IB python/scripts/cibw_test_suite.py
+python -IB tests/test_python_american_fast.py -v
+python -IB python/examples/check_american_exercise.py
+doxygen Doxyfile
+```
+
+The Pages workflow copies images separately after Doxygen finishes.
+The [regression instructions](../../../data/regression/README.md) use
+the frozen CSVs without running the market-data pipeline.

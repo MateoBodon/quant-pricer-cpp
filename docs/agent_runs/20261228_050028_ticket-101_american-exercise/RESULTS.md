@@ -50,3 +50,19 @@ exercised early.
 Codex implemented and tested the changes. All examples are mathematical
 checks. The original release, pricing benchmarks and historical
 uncertainty estimates have not been recomputed.
+
+## Reading the original intervals
+
+In the archived vega row the estimate is 38.3904. The two endpoints
+are 37.2521 and 39.5287. The old generator used twice the nominal
+half-width for each arm. The new generator draws each endpoint directly.
+A separate axis for each unit keeps a narrow gamma interval visible.
+These are nominal intervals from rounded output. The change corrects
+the display, without assessing repeated-sample coverage.
+
+The [historical numerical comparison](../../Results.md) explains why
+some timing and projected-error tables cannot support performance
+claims. The former plots remain in the earlier source revision.
+The four [regression inputs](../../../data/regression/README.md) are
+byte-identical to the earlier sample tables. Neither the numerical
+campaign nor a market-data pipeline was refreshed.

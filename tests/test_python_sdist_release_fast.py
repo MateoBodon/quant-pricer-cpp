@@ -34,6 +34,10 @@ class SdistReleaseTest(unittest.TestCase):
     def test_internal_control_and_run_material_is_excluded(self) -> None:
         for path in (
             ".project-os/**",
+            "data/**",
+            "wrds_pipeline/sample_data/**",
+            "docs/artifacts/**",
+            "docs/coverage/**",
             "docs/agent_runs/**",
             "project_state/**",
             "reports/**",

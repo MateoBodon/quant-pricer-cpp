@@ -27,7 +27,7 @@ def _assert_scalars(block: dict[str, Any], label: str) -> None:
 def main() -> None:
     repo_root = Path(__file__).resolve().parents[1]
     script = repo_root / "scripts" / "wrds_realdata_metrics_export.py"
-    wrds_root = repo_root / "docs" / "artifacts" / "wrds"
+    wrds_root = repo_root / "data" / "regression" / "wrds"
     manifest = repo_root / "docs" / "artifacts" / "manifest.json"
 
     if not script.exists():
@@ -42,11 +42,7 @@ def main() -> None:
         cmd = [
             sys.executable,
             str(script),
-            "--wrds-root",
-            str(wrds_root),
-            "--use-sample",
-            "--manifest",
-            str(manifest),
+            "--frozen-regression",
             "--machine-label",
             "TEST_BOX",
             "--out",
@@ -97,6 +93,17 @@ def main() -> None:
                 raise AssertionError(f"Missing metrics.{section}")
             _assert_scalars(metrics[section], section)
 
+        if provenance["panel_id"] != "wrds_panel_calm_stress_v1":
+            raise AssertionError("Frozen panel identity changed")
+        if provenance["git_sha"] != "653b9e8e07364e5c682dabed5bae856a850c1136":
+            raise AssertionError("Frozen source revision changed")
+        if inputs["wrds_root"] != "data/regression/wrds":
+            raise AssertionError("Wrong frozen input directory")
+        if metrics["comparison"]["rows"] != 2:
+            raise AssertionError("Comparison inputs changed")
+        if metrics["comparison"]["median_heston_pnl_sigma"] != 256.7141083327865:
+            raise AssertionError("Comparison statistic changed")
+
         pricing_rows = _count_rows(wrds_root / "wrds_agg_pricing.csv")
         if metrics["pricing"].get("rows") != pricing_rows:
             raise AssertionError("pricing rows mismatch")
@@ -114,7 +121,7 @@ def main() -> None:
             if token in export_text:
                 raise AssertionError(f"Restricted token found in export: {token}")
 
-        if "WRDS real-data metrics export" not in out_md.read_text():
+        if "Synthetic regression metrics" not in out_md.read_text():
             raise AssertionError("Markdown output missing header")
 
         bad_root = tmp / "bad_wrds"
@@ -126,6 +133,54 @@ def main() -> None:
             "wrds_bs_heston_comparison.csv",
         ]:
             shutil.copy(wrds_root / name, bad_root / name)
+        # An incomplete run must not be completed with a frozen comparison.
+        incomplete = bad_root / "wrds_bs_heston_comparison.csv"
+        incomplete.unlink()
+        for options in (
+            ["--wrds-root", str(bad_root), "--use-sample"],
+            ["--wrds-root", str(wrds_root), "--data-mode", "live"],
+            ["--frozen-regression", "--data-mode", "live"],
+        ):
+            probe_json = tmp / "unexpected.json"
+            probe_md = tmp / "unexpected.md"
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(script),
+                    *options,
+                    "--out",
+                    str(probe_json),
+                    "--out-md",
+                    str(probe_md),
+                ],
+                capture_output=True,
+                cwd=repo_root,
+            )
+            if result.returncode == 0 or probe_json.exists() or probe_md.exists():
+                raise AssertionError(f"Ambiguous inputs accepted: {options}")
+        shutil.copy(wrds_root / incomplete.name, incomplete)
+        mislabeled = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "--wrds-root",
+                str(bad_root),
+                "--data-mode",
+                "live",
+                "--out",
+                str(probe_json),
+                "--out-md",
+                str(probe_md),
+            ],
+            capture_output=True,
+            text=True,
+            cwd=repo_root,
+        )
+        if (
+            mislabeled.returncode == 0
+            or "require sample provenance" not in mislabeled.stderr
+        ):
+            raise AssertionError("Copied regression data accepted as live")
         pricing_path = bad_root / "wrds_agg_pricing.csv"
         with pricing_path.open(newline="") as fh:
             reader = csv.DictReader(fh)
@@ -153,45 +208,39 @@ def main() -> None:
             "--out-md",
             str(bad_md),
         ]
-        try:
-            subprocess.check_call(bad_cmd, cwd=repo_root)
-        except subprocess.CalledProcessError:
-            pass
-        else:
+        invalid = subprocess.run(bad_cmd, capture_output=True, text=True, cwd=repo_root)
+        if invalid.returncode == 0 or "unexpected columns: secid" not in invalid.stderr:
             raise AssertionError("Exporter did not reject restricted columns")
 
-        default_root = repo_root / "artifacts" / "_local" / "wrds_local"
+        # Exercise default locations without opening or replacing a reader's
+        # local export. Copy the two modules and only the four checked CSVs.
+        isolated = tmp / "checkout"
+        isolated_script = isolated / "scripts" / script.name
+        isolated_script.parent.mkdir(parents=True)
+        shutil.copyfile(script, isolated_script)
+        shutil.copyfile(
+            script.with_name("frozen_regression.py"),
+            isolated_script.with_name("frozen_regression.py"),
+        )
+        frozen = isolated / "data" / "regression" / "wrds"
+        frozen.mkdir(parents=True)
+        for source in wrds_root.glob("*.csv"):
+            shutil.copyfile(source, frozen / source.name)
+        default_root = isolated / "artifacts" / "_local" / "wrds_local"
         default_json = default_root / "metrics_export.json"
         default_md = default_root / "metrics_export.md"
-        backups: dict[Path, bytes] = {}
-        for path in (default_json, default_md):
-            if path.exists():
-                backups[path] = path.read_bytes()
-        try:
-            default_cmd = [
-                sys.executable,
-                str(script),
-                "--wrds-root",
-                str(wrds_root),
-                "--use-sample",
-                "--manifest",
-                str(manifest),
-                "--machine-label",
-                "TEST_BOX",
-            ]
-            subprocess.check_call(default_cmd, cwd=repo_root)
-            if not default_json.exists() or not default_md.exists():
-                raise AssertionError("Default export outputs were not created")
-            if "WRDS real-data metrics export" not in default_md.read_text():
-                raise AssertionError("Default markdown output missing header")
-        finally:
-            for path, data in backups.items():
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(data)
-            if default_json not in backups and default_json.exists():
-                default_json.unlink()
-            if default_md not in backups and default_md.exists():
-                default_md.unlink()
+        default_cmd = [
+            sys.executable,
+            str(isolated_script),
+            "--frozen-regression",
+            "--machine-label",
+            "TEST_BOX",
+        ]
+        subprocess.check_call(default_cmd, cwd=isolated)
+        if not default_json.exists() or not default_md.exists():
+            raise AssertionError("Default export outputs were not created")
+        if "Synthetic regression metrics" not in default_md.read_text():
+            raise AssertionError("Default markdown output missing header")
 
 
 if __name__ == "__main__":
