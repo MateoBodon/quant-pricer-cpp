@@ -38,6 +38,8 @@ class PythonHestonBatchCiConfigTest(unittest.TestCase):
             module.CHECKS,
             (
                 "python/scripts/cibw_smoke.py",
+                "tests/test_zero_volatility_fast.py",
+                "tests/test_fractional_vega.py",
                 "tests/test_python_heston_analytic_binding_fast.py",
                 "tests/test_python_heston_analytic_batch_fast.py",
                 "tests/test_python_heston_analytic_put_batch_fast.py",

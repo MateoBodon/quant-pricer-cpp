@@ -1,0 +1,31 @@
+{
+  "run_name": "20261227_040042_ticket-100_deterministic-greeks",
+  "ticket_id": "ticket-100",
+  "started_at_utc": "2026-12-27T04:00:42Z",
+  "finished_at_utc": "2026-12-27T04:22:48Z",
+  "git_sha_before": "2ad88e973293d0d4789804eca2f2a403c77eb28c",
+  "git_sha_after": null,
+  "branch_name": "codex/ticket-100-deterministic-greeks",
+  "status": "unreleased source patch",
+  "host_os": "macOS arm64",
+  "compiler": "Apple clang 21.0.0",
+  "python_version": "3.12.2",
+  "build_type": "Release",
+  "dataset_id": "zero_volatility_cash_flows_v1",
+  "config_hashes": {
+    "tests/test_zero_volatility_fast.py": "sha256:ad7387ca1fe4bed49190a237cb8bb706342a7858e1f489163ffb9dfb319c327c",
+    "tests/test_black_scholes.cpp": "sha256:011193a6563967ba368f69eb4ffbdb88ebb6fa3381183c6574f70199fc03af9d",
+    "python/scripts/cibw_smoke.py": "sha256:62b2ef0ca57164e694c01a8b390e75d68f72db48c6836c493c9a2d4377d06bb9"
+  },
+  "tools": {
+    "cmake": "4.1.2",
+    "numpy": "2.5.0",
+    "quantlib": "1.42.1",
+    "pybind11": "3.0.4",
+    "implementation_and_checks": "Codex",
+    "pip": "26.1.2",
+    "scikit_build_core": "1.0.3"
+  },
+  "first_pass_finished_at_utc": "2026-12-27T04:06:55Z",
+  "revision_started_at_utc": "2026-12-27T04:17:13Z"
+}

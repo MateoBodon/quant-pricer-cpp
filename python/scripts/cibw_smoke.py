@@ -80,6 +80,21 @@ def main() -> None:
     assert scenario["portfolio_pnl"].shape == (2,)
     assert scenario["portfolio_pnl"][0] == 0.0
 
+    # A large but finite strike can overflow when scaled before discounting.
+    # Check both the exercised put and the unexercised call in the wheel.
+    large_positions = np.array(
+        [[sign, 1, 100, 1e308, 2, 0, 0, 3] for sign in (1, -1)], dtype=np.float64
+    )
+    large_risk = qp.bs_portfolio_risk(large_positions)
+    pv = 1e308 * math.exp(-6)
+    expected = np.array([[0] * 7, [pv - 100, pv - 100, -1, 0, 0, 2 * pv, -3 * pv]])
+    np.testing.assert_allclose(
+        large_risk["position_metrics"], expected, rtol=1e-14, atol=0
+    )
+    np.testing.assert_allclose(
+        large_risk["portfolio_totals"], expected[1, 1:], rtol=1e-14, atol=0
+    )
+
 
 if __name__ == "__main__":
     main()

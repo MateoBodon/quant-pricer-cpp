@@ -32,3 +32,112 @@
     overflow-x: auto;
   }
 }
+
+/* Keep guide pages readable without changing API signature tables. */
+#doc-content .contents .textblock {
+  max-width: 49rem;
+  padding-bottom: 2rem;
+  font-family: system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.64;
+  overflow-wrap: anywhere;
+}
+
+#doc-content .textblock h1,
+#doc-content .textblock h2 {
+  font-family: system-ui, sans-serif;
+  letter-spacing: -0.025em;
+  line-height: 1.22;
+  margin-top: 1.3em;
+  margin-bottom: 0.55em;
+}
+
+#doc-content .textblock h1 {
+  font-size: 1.55em;
+}
+
+#doc-content .textblock h2 {
+  font-size: 1.25em;
+}
+
+#doc-content .textblock ul {
+  padding-inline-start: 1.4em;
+}
+
+#doc-content .textblock li + li {
+  margin-top: 0.45rem;
+}
+
+#doc-content .textblock a {
+  text-underline-offset: 0.18em;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+}
+
+#doc-content .textblock .tt,
+#doc-content .textblock code {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.9em;
+  white-space: normal;
+}
+
+#doc-content .textblock .fragment {
+  padding: 0.7rem;
+  margin: 1rem 0;
+  box-sizing: border-box;
+  line-height: 1.48;
+  overflow-x: auto;
+}
+
+#doc-content .textblock div.line {
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+#doc-content .textblock .image {
+  max-width: 42rem;
+  margin: 1.35rem 0;
+}
+
+#doc-content .textblock .image object {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+}
+
+#doc-content .textblock .caption {
+  font-size: 0.9em;
+  line-height: 1.5;
+  margin-top: 0.5rem;
+  font-weight: 500;
+  text-align: left;
+}
+
+#doc-content .textblock table.markdownTable {
+  max-width: 100%;
+  border-collapse: collapse;
+  line-height: 1.48;
+}
+
+#doc-content .textblock table.markdownTable th,
+#doc-content .textblock table.markdownTable td {
+  padding: 0.5rem 0.7rem;
+  font-size: 0.93em;
+}
+
+@media screen and (max-width: 700px) {
+  #doc-content .contents .textblock {
+    font-size: 15.5px;
+  }
+
+  #doc-content .textblock table.markdownTable th,
+  #doc-content .textblock table.markdownTable td {
+    padding: 0.42rem 0.4rem;
+    font-size: 0.88em;
+  }
+
+  #doc-content .textblock div.line {
+    font-size: 13px;
+  }
+}

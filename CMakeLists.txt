@@ -314,6 +314,18 @@ if(QUANT_ENABLE_PYBIND)
             --module-dir $<TARGET_FILE_DIR:pyquant_pricer>
   )
   set_tests_properties(python_portfolio_risk_fast PROPERTIES LABELS "FAST")
+  add_test(
+    NAME python_zero_volatility_fast
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_zero_volatility_fast.py
+            --module-dir $<TARGET_FILE_DIR:pyquant_pricer>
+  )
+  set_tests_properties(python_zero_volatility_fast PROPERTIES LABELS "FAST")
+  add_test(
+    NAME python_fractional_vega_fast
+    COMMAND ${CMAKE_COMMAND} -E env "PYTHONPATH=$<TARGET_FILE_DIR:pyquant_pricer>"
+            ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_fractional_vega.py
+  )
+  set_tests_properties(python_fractional_vega_fast PROPERTIES LABELS "FAST")
 endif()
 
 # Install/export package metadata

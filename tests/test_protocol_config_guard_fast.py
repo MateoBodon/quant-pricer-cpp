@@ -81,6 +81,8 @@ def main() -> None:
         greek_csv = tmp_dir / "greeks.csv"
         ql_png = tmp_dir / "ql.png"
         ql_csv = tmp_dir / "ql.csv"
+        ql_buckets = tmp_dir / "ql_buckets.csv"
+        ql_errors = tmp_dir / "ql_errors.png"
 
         _expect_missing_provenance(
             [
@@ -132,6 +134,10 @@ def main() -> None:
                 str(ql_png),
                 "--csv",
                 str(ql_csv),
+                "--bucket-summary",
+                str(ql_buckets),
+                "--error-dist",
+                str(ql_errors),
             ],
             env,
         )
@@ -209,8 +215,12 @@ def main() -> None:
                 str(ql_png),
                 "--csv",
                 str(ql_csv),
+                "--bucket-summary",
+                str(ql_buckets),
+                "--error-dist",
+                str(ql_errors),
             ],
-            [ql_png, ql_csv],
+            [ql_png, ql_csv, ql_buckets, ql_errors],
             env,
         )
 

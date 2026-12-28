@@ -19,7 +19,19 @@ commands:
 
 # Known Issues
 
-- Heston QE bias remains under investigation (see `ROADMAP (1).md` and `docs/Results.md` notes).
+- **Fixed in source after v0.4.0** — Zero-volatility delta ignored carry,
+  theta had the opposite calendar sign and C++ scalar put delta lost small tails.
+  The revised source discounts deterministic flows before scaling. Extreme
+  inputs can still overflow the forward, discounts or other intermediate values.
+  At an exact forward tie gamma is undefined. The API retains a zero sentinel,
+  so avoid interpreting that value as a finite curvature. See
+  [ticket-100](../docs/tickets/ticket-100_deterministic-greeks.md).
+
+- **Open** — In the exponential branch of Heston QE, a sign error can
+  collapse the positive part of the variance mixture to zero. See the
+  [one-step calculation](../docs/agent_runs/20261228_004910_ticket-100_boundary-review/RESULTS.md).
+  The historical pricing bias remains unresolved. Use the analytic
+  implementation for European reference prices.
 - WRDS live runs are gated by environment variables (`WRDS_ENABLED=1` + credentials); MARKET tests skip without them (`wrds_pipeline/tests/test_wrds_pipeline.py`).
 - RESOLVED (2025-12-23): WRDS pipeline previously lacked explicit as-of guards for `quote_date` mismatches in calibration/OOS; hard checks and poison FAST tests added. Run log: `docs/agent_runs/20251223_183500_ticket-02_wrds-asof-checks/`.
 - RESOLVED (2025-12-25): Headline synthetic scripts previously allowed implicit defaults; now require frozen protocol configs and record hashes in manifest/metrics snapshot. Run log: `docs/agent_runs/20251225_221338_ticket-04_freeze-validation-grid/`.

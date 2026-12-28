@@ -11,6 +11,21 @@
 
 ## Unreleased
 
+- Prevent further deterministic theta overflow when the discounted legs
+  fit individually but multiplying them by the rates does not. Add direct
+  checks for nonzero carry at exact forward ties.
+- Include the fractional-day vega test in the installed-wheel suite and in
+  FAST builds with Python enabled. Pin both demonstrations to one checkout.
+
+- Correct zero-volatility delta and calendar theta for European calls and puts.
+  At the forward strike, sensitivities now use midpoint slopes and the
+  right-hand volatility derivative. Expiry keeps the intrinsic delta convention.
+- Discount deterministic cash flows before multiplying by rates and maturity
+  to avoid intermediate overflow on large positions.
+- Preserve small C++ scalar put deltas by evaluating the lower normal tail directly.
+- Verify deterministic portfolio Greeks in the installed-wheel suite and
+  keep QuantLib test output out of the tracked evidence directory.
+
 ## v0.3.7
 
 - build(wheels): install only the `python` CMake component into Python wheels, keeping native static libraries, headers, and CMake package metadata in the separate `cpp` install component so macOS wheel repair inspects only Mach-O payloads.

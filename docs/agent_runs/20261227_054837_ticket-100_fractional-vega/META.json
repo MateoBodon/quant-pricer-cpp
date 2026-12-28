@@ -1,0 +1,15 @@
+{
+  "run_name": "20261227_054837_ticket-100_fractional-vega",
+  "ticket_id": "ticket-100",
+  "recorded_at_utc": "2026-12-27T05:49:46.426572+00:00",
+  "git_sha_before": "f47ff9278290f8f91ec7ecaf5e769569a53c9a84",
+  "git_sha_after": null,
+  "branch_name": "codex/ticket-100-deterministic-greeks",
+  "status": "supplementary test and guide",
+  "author_of_test": "OpenAI Codex",
+  "tested_source": "fd52fa42d2c198630743f16e3406598610ee8f29",
+  "scope": "Synthetic positive volatility. No new benchmark, software release or production change.",
+  "platform": "macOS arm64, CPython 3.12.2, NumPy 2.5.5, QuantLib 1.42.1",
+  "seed": "12898886250142636648",
+  "test_sha256": "04589abb2cbc940d70b22e8189dbf6fcb6423d3634e41b9603e2dfe8b3997f91"
+}
