@@ -1,28 +1,38 @@
-# Which results still hold?
+# Numerical results and release history
 
-The [v0.4.0 release](https://github.com/MateoBodon/quant-pricer-cpp/releases/tag/v0.4.0)
-priced the zero-volatility calls and puts on a targeted grid correctly.
-Some of the sensitivities implied the wrong hedge. The source corrections
-also change how the American solver chooses when to exercise. The
-[README](../README.md) pins the source needed to check both results.
+<a name="which-results-still-hold"></a>
+
+The v0.4.0 portfolio benchmark measured the cost of repricing a book.
+A separate comparison checked prices and sensitivities against QuantLib.
+Both used positive volatility. Neither could detect what happened when
+the stock followed a deterministic path.
+
+Later source changes corrected sensitivities, exercise decisions and a
+biased adjustment in barrier Monte Carlo. The [published wheels](https://github.com/MateoBodon/quant-pricer-cpp/releases/tag/v0.4.0)
+and their measurements remain unchanged. Use the [current source](../README.md)
+for the corrected calculations.
 
 ## Price and hedge
 
-In the [original comparison](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/agent_runs/20261227_040042_ticket-100_deterministic-greeks/RESULTS.md),
-one wrong output counted as a failed position. Several Greeks could fail
-on the same row.
+On a [zero-volatility grid](product/DETERMINISTIC_GREEKS.md), all 480
+release prices agreed with discounted payoffs. At least one sensitivity
+failed on 280 positions. A single row could have several errors.
+The [original comparison](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/agent_runs/20261227_040042_ticket-100_deterministic-greeks/RESULTS.md)
+breaks them down by column.
 
-| Zero-volatility positions | v0.4.0 failures | Corrected source |
-| --- | ---: | ---: |
-| Away from the exercise boundary | 248 of 448 | 0 of 448 |
-| Exactly at the boundary | 32 of 32 | 0 of 32 |
-
-The [cash-flow calculation](product/DETERMINISTIC_GREEKS.md) explains
-why the forward determines exercise. The tie rows check conventions
-at a bend in the price function. They all have equal rates and yields.
+The corrected calculation matched both prices and sensitivities on that
+grid. Its exact ties all had equal interest rates and dividend yields.
 Separate native tests cover unequal rates, overflow and cancellation.
-The [fractional-time check](product/FRACTIONAL_VEGA.md) tests vega at
+A [fractional-day check](product/FRACTIONAL_VEGA.md) tests vega with
 positive volatility.
+
+**Knock-out options.** With spot equal to strike and zero rates,
+a control applied only to surviving paths turned a call payoff into a put.
+In the [down-and-out example](Validation.md), the old default returned
+about 0.0111 against an analytic call price of 4.0988. Reusing the same
+paths without that adjustment gave 4.0311 with a standard error of 0.0805.
+The current engine ignores the control for barriers. On older versions,
+disable it explicitly before repeating the calculation.
 
 ## Exercise decisions
 
@@ -40,50 +50,65 @@ the absolute price error from 0.098294 to 0.006249. Both grids met
 the same iteration tolerance. The grid still matters after the
 iterations converge.
 
-## What the older numerical records show
+<a name="what-the-older-numerical-records-show"></a>
+
+## Reading the archived calculations
 
 The [archived run manifest](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/manifest.json)
-and the linked tables below describe earlier calculations. These are
-numerical diagnostics on model inputs. They say nothing about market
-fit or execution.
+records numerical experiments on model inputs. The tables test different
+parts of the library. They need different references.
 
-- **European calls.** Across [four strikes](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/tri_engine_agreement.csv),
-  the largest absolute differences from Black–Scholes were 0.007545
-  price units for Monte Carlo with 60,000 paths and 0.000587 for the
-  finite-difference solver. The [separate Greeks table](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/mc_greeks_ci.csv)
-  reports estimates and intervals from 100,000 antithetic pairs. It contains no
-  analytic column to check coverage. The old plot doubled each
-  interval's half-width. For example, the recorded vega is 38.3904
-  with endpoints 37.2521 and 39.5287. The corrected plot uses the two
-  recorded endpoints directly. The original table's `Gamma (pathwise)`
-  row is the mixed pathwise and likelihood-ratio estimate.
-- **Grid refinement.** The [401 × 400 grid](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/pde_order_slope.csv)
-  had a price error of 0.001157. The fitted log error slope was −2.012.
-  The [script](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/scripts/pde_order_slope.py#L139-L158)
-  compared the signed slope with a positive band of 1.5 to 2.5.
-  The manifest records `slope_in_band: false`. The [separate timing table](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/bench/bench_pde_order.csv)
-  repeats one error at every resolution. In the [wall-time run](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/bench/bench_pde_walltime.csv),
-  all three reported call prices are effectively zero. For the
-  [specified contract](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/benchmarks/bench_pde.cpp#L8-L27)
-  the lower bound alone is `100 exp(−0.01) − 100 exp(−0.03) ≈ 1.96`.
-  Those timings cannot support a speed claim for a correctly priced call.
-- **Heston simulation.** In the [base case](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/heston_qe_vs_analytic.csv)
-  with 64 steps and 80,000 paths, the quadratic-exponential estimate
-  was 8.81843 against 7.68842 analytically. The [variance update](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/src/heston.cpp#L253-L263)
-  can turn positive exponential draws into zeros. Avoid this simulation
-  as a reference. The observed gap alone cannot isolate its cause.
-- **QuantLib.** The [older comparison](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/ql_parity/ql_parity.csv)
-  contains three prices. All three absolute gaps are below 0.01 price
-  units. The [date conversion](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/scripts/ql_parity.py#L69-L78)
-  gives QuantLib 182 days for the half-year call. The CLI receives 0.5
-  years. Matching the tenor matters even for a vanilla option.
+**European call prices.** Across [four strikes](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/tri_engine_agreement.csv),
+the largest absolute differences from Black–Scholes were 0.007545
+price units for Monte Carlo with 60,000 paths and 0.000587 for the
+finite-difference solver.
 
-## Did Sobol sampling reduce error at equal time?
+**Monte Carlo sensitivities.** The [Greeks table](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/mc_greeks_ci.csv)
+reports estimates and intervals from 100,000 antithetic pairs. It contains no
+analytic column to check coverage. The old plot doubled each
+interval's half-width. For example, the recorded vega is 38.3904
+with endpoints 37.2521 and 39.5287. For new plots the script uses the recorded
+endpoints directly. The original table's `Gamma (pathwise)`
+row is the mixed pathwise and likelihood-ratio estimate.
+
+**Grid refinement.** The [401 × 400 grid](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/pde_order_slope.csv)
+had a price error of 0.001157. The fitted log error slope was −2.012.
+The [script](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/scripts/pde_order_slope.py#L139-L158)
+compared the signed slope with a positive band of 1.5 to 2.5.
+The manifest records `slope_in_band: false`. The [separate timing table](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/bench/bench_pde_order.csv)
+repeats one error at every resolution. In the [wall-time run](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/bench/bench_pde_walltime.csv),
+all three reported call prices are effectively zero. For the
+[specified contract](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/benchmarks/bench_pde.cpp#L8-L27)
+the lower bound alone is `100 exp(−0.01) − 100 exp(−0.03) ≈ 1.96`.
+Those timings cannot support a speed claim for a correctly priced call.
+
+**Heston simulation.** In the [base case](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/heston_qe_vs_analytic.csv)
+with 64 steps and 80,000 paths, the quadratic-exponential estimate
+was 8.81843 against 7.68842 analytically. The [variance update](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/src/heston.cpp#L253-L263)
+can turn positive exponential draws into zeros. Avoid this simulation
+as a reference. The observed gap alone cannot isolate its cause.
+
+**Heston calibration.** The [standalone Python routine](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/data/README.md)
+can return a negative call price for an ordinary set of parameters.
+It uses its own formula. The native analytic interface takes parameters
+as inputs and performs no calibration.
+
+**QuantLib.** The [older comparison](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/ql_parity/ql_parity.csv)
+contains three prices. All three absolute gaps are below 0.01 price
+units. The [date conversion](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/scripts/ql_parity.py#L69-L78)
+gives QuantLib 182 days for the half-year call. The CLI receives 0.5
+years. This mismatch alone can change a price. The down-and-out call
+uses the [finite-difference engine](https://github.com/MateoBodon/quant-pricer-cpp/blob/998539ea0b285ec104190634fac7ee3f84210f00/scripts/ql_parity.py#L175-L185),
+so this comparison says nothing about the Monte Carlo stock control.
+
+<a name="did-sobol-sampling-reduce-error-at-equal-time"></a>
+
+## Sobol sampling and the timing comparison
 
 The [equal-time table](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/qmc_vs_prng_equal_time.csv)
-cannot settle that question. Its [Python generator](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/scripts/qmc_vs_prng_equal_time.py#L106-L255)
+does not measure pricing error against a reference. The [Python generator](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/scripts/qmc_vs_prng_equal_time.py#L106-L255)
 calls the sample standard deviation across replicates `rmse`. That
-measures dispersion and omits bias against a reference price.
+measures dispersion across repetitions and leaves out bias.
 
 The run used six replicates per path count. The generator estimated
 time per path and imposed inverse square root scaling on both methods.
@@ -91,7 +116,16 @@ The ratios therefore repeat across the projected budgets for each payoff.
 A fair comparison would time each method at those budgets, retain
 independent replicates and measure errors against a common reference.
 
-## What the v0.4.0 timings measure
+The [separate barrier benchmark](https://github.com/MateoBodon/quant-pricer-cpp/blob/998539ea0b285ec104190634fac7ee3f84210f00/benchmarks/bench_mc.cpp#L127-L169)
+requested the terminal stock control for a down-and-out call. The
+[archived rows](https://github.com/MateoBodon/quant-pricer-cpp/blob/998539ea0b285ec104190634fac7ee3f84210f00/docs/artifacts/bench/bench_mc_equal_time.csv)
+record timings and estimated sampling errors. They cannot establish
+accuracy for the intended payoff. Keep those rows separate from any
+rerun with the corrected solver.
+
+<a name="what-the-v040-timings-measure"></a>
+
+## The v0.4.0 portfolio timings
 
 The [July 2026 benchmark](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/portfolio_risk_benchmark_v1.json)
 used generated inputs on one Apple M3 Pro. After one warm-up, the
@@ -102,9 +136,9 @@ The scalar Python loop returned less information on the risk task.
 For the shocks, both paths returned aggregate P&L. Neither requested
 position attribution. The [workload definitions and ranges](product/DERIVATIVES_SYSTEM_HUB.md)
 belong to the [original build](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/portfolio_risk_release_v040.json).
-They give no estimate of tail latency or performance after the fixes.
+A new build or a tail latency claim needs a separate measurement.
 
 The [original release record](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/PROGRESS.md?plain=1#L135-L142)
-also preserves the first risk benchmark's miss against its 10× target
+also records the first risk benchmark falling short of its 10× target
 and two failures in the locked SSVI hedge checks. The portfolio tests
 cannot resolve those failures.

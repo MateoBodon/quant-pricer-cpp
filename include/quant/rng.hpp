@@ -1,4 +1,4 @@
-/// Deterministic random number generation utilities
+/// Random draws indexed by simulation path, step, dimension and stream.
 #pragma once
 
 #include <algorithm>
@@ -9,10 +9,10 @@
 
 namespace quant::rng {
 
-/// RNG mode selection: traditional PRNG or deterministic counter-based
+/// Choose between a stateful generator and a counter indexed by draw identifiers.
 enum class Mode {
-    Mt19937, ///< PCG/Mersenne Twister style PRNG (per-thread stateful)
-    Counter  ///< Counter-based, reproducible across threading schedules
+    Mt19937, ///< Keep state between draws.
+    Counter  ///< Reproduce an individual draw independently of thread scheduling.
 };
 
 namespace detail {
@@ -45,7 +45,7 @@ inline double to_unit_interval(std::uint64_t bits) {
 
 } // namespace detail
 
-/// Deterministic hash of RNG identifiers -> uniform (0,1)
+/// Generate a uniform draw strictly between zero and one. Reusing the tuple repeats the draw.
 inline double uniform(std::uint64_t master_seed, std::uint64_t path_id, std::uint32_t step_id,
                       std::uint32_t dim_id, std::uint32_t stream_id) {
     using detail::hash_combine;
@@ -56,7 +56,7 @@ inline double uniform(std::uint64_t master_seed, std::uint64_t path_id, std::uin
     return detail::to_unit_interval(h);
 }
 
-/// Deterministic standard normal draw via inverse CDF transform
+/// Apply the inverse standard normal CDF to the uniform draw with these identifiers.
 inline double normal(std::uint64_t master_seed, std::uint64_t path_id, std::uint32_t step_id,
                      std::uint32_t dim_id, std::uint32_t stream_id) {
     const double u = uniform(master_seed, path_id, step_id, dim_id, stream_id);

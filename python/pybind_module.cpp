@@ -338,28 +338,37 @@ portfolio_scenario_pnl(const py::array_t<double, py::array::c_style | py::array:
 } // namespace
 
 PYBIND11_MODULE(pyquant_pricer, m) {
-    m.doc() = "Python bindings for quant-pricer-cpp (BS/MC/PDE subset)";
+    m.doc() = "Option pricing and scenario analysis. Use years for time and annual decimals for rates, "
+              "yields and volatility.";
     m.attr("__version__") = quant::version_string();
 
     // Black–Scholes
     m.def("bs_call", (double (*)(double, double, double, double, double, double))&quant::bs::call_price,
-          "Black-Scholes call price", py::arg("S"), py::arg("K"), py::arg("r"), py::arg("q"),
-          py::arg("sigma"), py::arg("T"));
+          "Present value of a European call under Black–Scholes. Rates and yields compound continuously.",
+          py::arg("S"), py::arg("K"), py::arg("r"), py::arg("q"), py::arg("sigma"), py::arg("T"));
     m.def("bs_put", (double (*)(double, double, double, double, double, double))&quant::bs::put_price,
-          "Black-Scholes put price", py::arg("S"), py::arg("K"), py::arg("r"), py::arg("q"), py::arg("sigma"),
-          py::arg("T"));
-    m.def("bs_delta_call", &quant::bs::delta_call, "BS call delta", py::arg("S"), py::arg("K"), py::arg("r"),
-          py::arg("q"), py::arg("sigma"), py::arg("T"));
-    m.def("bs_gamma", &quant::bs::gamma, "BS gamma", py::arg("S"), py::arg("K"), py::arg("r"), py::arg("q"),
-          py::arg("sigma"), py::arg("T"));
-    m.def("bs_vega", &quant::bs::vega, "BS vega", py::arg("S"), py::arg("K"), py::arg("r"), py::arg("q"),
-          py::arg("sigma"), py::arg("T"));
-    m.def("bs_iv_call", &quant::bs::implied_vol_call, "BS implied vol from call", py::arg("S"), py::arg("K"),
+          "Present value of a European put under Black–Scholes. Rates and yields compound continuously.",
+          py::arg("S"), py::arg("K"), py::arg("r"), py::arg("q"), py::arg("sigma"), py::arg("T"));
+    m.def("bs_delta_call", &quant::bs::delta_call,
+          "Call price change per unit of spot. At zero volatility the forward determines exercise.",
+          py::arg("S"), py::arg("K"), py::arg("r"), py::arg("q"), py::arg("sigma"), py::arg("T"));
+    m.def("bs_gamma", &quant::bs::gamma,
+          "Change in delta per unit of spot. Zero at expiry and by convention at the zero-volatility kink.",
+          py::arg("S"), py::arg("K"), py::arg("r"), py::arg("q"), py::arg("sigma"), py::arg("T"));
+    m.def("bs_vega", &quant::bs::vega,
+          "Price change per unit of annual volatility. Multiply by 0.01 for a percentage point.",
+          py::arg("S"), py::arg("K"), py::arg("r"), py::arg("q"), py::arg("sigma"), py::arg("T"));
+    m.def("bs_iv_call", &quant::bs::implied_vol_call,
+          "Annual Black–Scholes volatility implied by a European call price.", py::arg("S"), py::arg("K"),
           py::arg("r"), py::arg("q"), py::arg("T"), py::arg("price"));
 
     // Monte Carlo: price and Greeks
-    m.def("mc_european_call", &quant::mc::price_european_call, "MC price (European call)", py::arg("params"));
-    m.def("mc_greeks_call", &quant::mc::greeks_european_call, "MC Greeks (European call)", py::arg("params"));
+    m.def("mc_european_call", &quant::mc::price_european_call,
+          "Simulate a European call and return the discounted mean, sampling error and interval.",
+          py::arg("params"));
+    m.def("mc_greeks_call", &quant::mc::greeks_european_call,
+          "Estimate European call sensitivities. Each antithetic pair contributes one observation.",
+          py::arg("params"));
 
     py::class_<quant::PiecewiseConstant>(m, "PiecewiseConstant")
         .def(py::init<>())
@@ -445,7 +454,9 @@ PYBIND11_MODULE(pyquant_pricer, m) {
             return r.theta.has_value() ? py::cast(*r.theta) : py::none();
         });
 
-    m.def("pde_price", &quant::pde::price_crank_nicolson, "PDE price (Crank–Nicolson)", py::arg("params"));
+    m.def("pde_price", &quant::pde::price_crank_nicolson,
+          "Solve the European pricing equation on a finite grid and estimate spatial derivatives.",
+          py::arg("params"));
 
     // American
     py::enum_<quant::OptionType>(m, "OptionType")
@@ -468,7 +479,9 @@ PYBIND11_MODULE(pyquant_pricer, m) {
         .def_readwrite("time", &quant::american::Params::time)
         .def_readwrite("type", &quant::american::Params::type);
 
-    m.def("american_binomial", &quant::american::price_binomial_crr, py::arg("params"), py::arg("steps"));
+    m.def("american_binomial", &quant::american::price_binomial_crr, py::arg("params"), py::arg("steps"),
+          "Price by backward induction on the specified number of equally spaced steps, including immediate "
+          "exercise.");
 
     using UpperBoundary = quant::pde::PdeParams::UpperBoundary;
     py::enum_<UpperBoundary>(m, "UpperBoundary")
@@ -496,7 +509,9 @@ PYBIND11_MODULE(pyquant_pricer, m) {
         .def_readonly("total_iterations", &quant::american::PsorResult::total_iterations)
         .def_readonly("max_residual", &quant::american::PsorResult::max_residual);
 
-    m.def("american_psor", &quant::american::price_psor, py::arg("params"));
+    m.def("american_psor", &quant::american::price_psor, py::arg("params"),
+          "Solve the American exercise problem on a finite grid. Reading price raises if any step misses "
+          "tolerance. Inspect last_iterate and max_residual on failure.");
 
     py::class_<quant::american::LsmcParams>(m, "LsmcParams")
         .def(py::init<>())
@@ -542,7 +557,9 @@ PYBIND11_MODULE(pyquant_pricer, m) {
                       "Sampling error conditional on the fitted exercise policy.")
         .def_readonly("diagnostics", &quant::american::LsmcResult::diagnostics);
 
-    m.def("american_lsmc", &quant::american::price_lsmc, py::arg("params"));
+    m.def("american_lsmc", &quant::american::price_lsmc, py::arg("params"),
+          "Fit an exercise rule and value it on fresh paths. The standard error is conditional on that rule. "
+          "num_paths counts independent units in each phase.");
 
     // Barriers
     py::class_<quant::BarrierSpec>(m, "BarrierSpec")
@@ -552,12 +569,16 @@ PYBIND11_MODULE(pyquant_pricer, m) {
         .def_readwrite("rebate", &quant::BarrierSpec::rebate);
 
     m.def("barrier_bs", &quant::bs::reiner_rubinstein_price, py::arg("opt"), py::arg("barrier"), py::arg("S"),
-          py::arg("K"), py::arg("r"), py::arg("q"), py::arg("sigma"), py::arg("T"));
+          py::arg("K"), py::arg("r"), py::arg("q"), py::arg("sigma"), py::arg("T"),
+          "Price a continuously monitored European barrier option by the Reiner–Rubinstein formula.");
 
     m.def("barrier_mc", &quant::mc::price_barrier_option, py::arg("params"), py::arg("K"), py::arg("opt"),
-          py::arg("barrier"));
+          py::arg("barrier"),
+          "Simulate a continuously monitored barrier. The solver ignores control_variate for both knock-ins "
+          "and knock-outs. The vanilla stock adjustment can bias a payoff conditional on survival.");
 
-    m.def("barrier_pde_price", &quant::pde::price_barrier_crank_nicolson, py::arg("params"), py::arg("opt"));
+    m.def("barrier_pde_price", &quant::pde::price_barrier_crank_nicolson, py::arg("params"), py::arg("opt"),
+          "Price a European barrier option on a log spot grid.");
 
     // Heston
     py::class_<quant::heston::Params>(m, "HestonParams")
@@ -576,8 +597,10 @@ PYBIND11_MODULE(pyquant_pricer, m) {
         .def_readwrite("dividend", &quant::heston::MarketParams::dividend)
         .def_readwrite("time", &quant::heston::MarketParams::time);
 
-    m.def("heston_call_analytic", &quant::heston::call_analytic, py::arg("mkt"), py::arg("params"));
-    m.def("heston_put_analytic", &quant::heston::put_analytic, py::arg("mkt"), py::arg("params"));
+    m.def("heston_call_analytic", &quant::heston::call_analytic, py::arg("mkt"), py::arg("params"),
+          "Price a European call by integrating the Heston characteristic function.");
+    m.def("heston_put_analytic", &quant::heston::put_analytic, py::arg("mkt"), py::arg("params"),
+          "Price a European put from an analytic Heston call and discounted put–call parity.");
     m.def(
         "heston_calls_analytic_batch",
         [](const py::array_t<double, py::array::c_style | py::array::forcecast>& markets,
@@ -585,7 +608,7 @@ PYBIND11_MODULE(pyquant_pricer, m) {
             return heston_analytic_batch(markets, params, HestonBatchOutput::Call);
         },
         py::arg("markets"), py::arg("params"),
-        "Price contiguous (n,5) market and parameter matrices with the native analytic engine.");
+        "Price European calls from pairs of market and Heston rows. A single row on either side is reused.");
     m.def(
         "heston_puts_analytic_batch",
         [](const py::array_t<double, py::array::c_style | py::array::forcecast>& markets,
@@ -593,7 +616,7 @@ PYBIND11_MODULE(pyquant_pricer, m) {
             return heston_analytic_batch(markets, params, HestonBatchOutput::Put);
         },
         py::arg("markets"), py::arg("params"),
-        "Price European puts for contiguous (n,5) matrices using analytic calls and put-call parity.");
+        "Price European puts by discounted put–call parity. A single row on either side is reused.");
     m.def(
         "heston_implied_vols_batch",
         [](const py::array_t<double, py::array::c_style | py::array::forcecast>& markets,
@@ -601,7 +624,7 @@ PYBIND11_MODULE(pyquant_pricer, m) {
             return heston_analytic_batch(markets, params, HestonBatchOutput::ImpliedVol);
         },
         py::arg("markets"), py::arg("params"),
-        "Compute Black-Scholes implied vols from analytic Heston calls for contiguous (n,5) matrices.");
+        "Compute Black–Scholes implied volatilities from analytic Heston calls, one per paired row.");
     m.def(
         "heston_call_metrics_batch",
         [](const py::array_t<double, py::array::c_style | py::array::forcecast>& markets,
@@ -609,10 +632,11 @@ PYBIND11_MODULE(pyquant_pricer, m) {
             return heston_analytic_batch(markets, params, HestonBatchOutput::CallMetrics);
         },
         py::arg("markets"), py::arg("params"),
-        "Return contiguous (n,2) analytic Heston call_price and implied_vol columns with one integration per "
-        "row.");
+        "Return call price and implied volatility per row. Markets contain spot, strike, rate, dividend and "
+        "years. Models contain kappa, theta, sigma, rho and v0. Pass one row on either side to reuse it.");
     m.def("heston_call_metrics_grid", &heston_call_metrics_grid, py::arg("markets"), py::arg("params"),
-          "Return a contiguous candidate-major (p,m,2) call_price and implied_vol Cartesian grid.");
+          "Evaluate every model against every market. The axes are model, market and then call price or "
+          "implied volatility.");
     m.def(
         "heston_analytic_batch_policy",
         []() {
@@ -623,9 +647,10 @@ PYBIND11_MODULE(pyquant_pricer, m) {
         },
         "Return the fixed process-wide worker budget for analytic Heston batches.");
     m.def("heston_characteristic_fn", &quant::heston::characteristic_function, py::arg("u"), py::arg("mkt"),
-          py::arg("params"), "Risk-neutral characteristic function φ(u)");
+          py::arg("params"),
+          "Risk-neutral characteristic function of the logarithm of the terminal stock price.");
     m.def("heston_implied_vol", &quant::heston::implied_vol_call, py::arg("mkt"), py::arg("params"),
-          "Black–Scholes implied vol implied by Heston analytic price");
+          "Black–Scholes volatility that recovers the analytic Heston call price.");
 
     py::enum_<quant::heston::McParams::Scheme>(m, "HestonScheme")
         .value("Euler", quant::heston::McParams::Scheme::Euler)
@@ -646,17 +671,23 @@ PYBIND11_MODULE(pyquant_pricer, m) {
         .def_readonly("price", &quant::heston::McResult::price)
         .def_readonly("std_error", &quant::heston::McResult::std_error);
 
-    m.def("heston_call_qe_mc", &quant::heston::call_qe_mc, py::arg("params"));
+    m.def("heston_call_qe_mc", &quant::heston::call_qe_mc, py::arg("params"),
+          "Experimental simulation of a European call. The QE scheme can set positive variance draws to "
+          "zero. Use heston_call_analytic for a reference price.");
 
     // Risk
     py::class_<quant::risk::VarEs>(m, "VarEs")
         .def_readonly("var", &quant::risk::VarEs::var)
         .def_readonly("cvar", &quant::risk::VarEs::cvar);
 
-    m.def("var_cvar_from_pnl", &quant::risk::var_cvar_from_pnl, py::arg("pnl"), py::arg("alpha"));
+    m.def("var_cvar_from_pnl", &quant::risk::var_cvar_from_pnl, py::arg("pnl"), py::arg("alpha"),
+          "Estimate a loss quantile and expected shortfall from P&L. Pass finite inputs and a confidence "
+          "level strictly between zero and one. Validate the quantile index before use.");
     m.def("var_cvar_gbm", &quant::risk::var_cvar_gbm, py::arg("spot"), py::arg("mu"), py::arg("sigma"),
           py::arg("horizon_years"), py::arg("position"), py::arg("num_sims"), py::arg("seed"),
-          py::arg("alpha"));
+          py::arg("alpha"),
+          "Estimate value at risk and expected shortfall for a single asset under geometric Brownian motion. "
+          "Use a confidence level strictly between zero and one.");
     py::class_<quant::risk::BacktestStats>(m, "BacktestStats")
         .def_readonly("alpha", &quant::risk::BacktestStats::alpha)
         .def_readonly("T", &quant::risk::BacktestStats::T)
@@ -668,19 +699,26 @@ PYBIND11_MODULE(pyquant_pricer, m) {
         .def_readonly("lr_cc", &quant::risk::BacktestStats::lr_cc)
         .def_readonly("p_cc", &quant::risk::BacktestStats::p_cc);
     m.def("kupiec_christoffersen", &quant::risk::kupiec_christoffersen, py::arg("exceptions"),
-          py::arg("alpha"));
+          py::arg("alpha"),
+          "Experimental exception statistics. The frequency calculation treats alpha as an exception "
+          "probability. The independence likelihood miscounts transitions. Do not use the reported tests to "
+          "assess coverage.");
     m.def("var_cvar_t", &quant::risk::var_cvar_t, py::arg("mu"), py::arg("sigma"), py::arg("nu"),
           py::arg("horizon_years"), py::arg("position"), py::arg("num_sims"), py::arg("seed"),
-          py::arg("alpha"));
+          py::arg("alpha"),
+          "Simulate linear P&L with Student t shocks. Degrees of freedom must exceed two. Use a confidence "
+          "level strictly between zero and one.");
 
     // Vectorized vanilla portfolio valuation and exact-repricing scenarios.
     m.def("bs_portfolio_risk", &portfolio_risk_batch, py::arg("positions"),
-          "Return position metrics and quantity-weighted portfolio Black-Scholes risk totals for an (n,8) "
-          "matrix.");
+          "Price a book of European options. Each row contains type (1 call, -1 put), signed quantity, spot, "
+          "strike, rate, yield, volatility and years. Only price is per option. Position values and Greeks "
+          "include quantity.");
     m.def("bs_portfolio_scenarios", &portfolio_scenario_pnl, py::arg("positions"), py::arg("shocks"),
           py::arg("detail") = false,
-          "Exact-reprice an (n,8) vanilla portfolio under an (m,5) shock matrix; detail=False avoids the m*n "
-          "output.");
+          "Reprice the original book for each shock. Supply a spot return, additive volatility, rate and "
+          "yield shifts, and elapsed years. Set detail=True to include a matrix with one row per shock and "
+          "one column per position.");
 
     // Multi-asset & jumps
     py::class_<quant::multi::BasketMcParams>(m, "BasketMcParams")
@@ -701,7 +739,8 @@ PYBIND11_MODULE(pyquant_pricer, m) {
         .def_readonly("value", &quant::multi::McStat::value)
         .def_readonly("std_error", &quant::multi::McStat::std_error);
 
-    m.def("basket_call_mc", &quant::multi::basket_european_call_mc, py::arg("params"));
+    m.def("basket_call_mc", &quant::multi::basket_european_call_mc, py::arg("params"),
+          "Simulate a European call on a weighted basket. Supply the correlation matrix in row-major order.");
 
     py::class_<quant::multi::MertonParams>(m, "MertonParams")
         .def(py::init<>())
@@ -718,5 +757,6 @@ PYBIND11_MODULE(pyquant_pricer, m) {
         .def_readwrite("seed", &quant::multi::MertonParams::seed)
         .def_readwrite("antithetic", &quant::multi::MertonParams::antithetic);
 
-    m.def("merton_call_mc", &quant::multi::merton_call_mc, py::arg("params"));
+    m.def("merton_call_mc", &quant::multi::merton_call_mc, py::arg("params"),
+          "Price a call under jump diffusion. Paired paths share jumps and reverse the diffusion shock.");
 }

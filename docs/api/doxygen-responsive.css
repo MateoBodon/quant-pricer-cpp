@@ -1,5 +1,5 @@
 /* Keep the generated API reference readable on phone-sized viewports. */
-@media screen and (max-width: 700px) {
+@media screen and (max-width: 767px) {
   #side-nav,
   #page-nav {
     display: none !important;
@@ -39,8 +39,8 @@
   max-width: 49rem;
   padding-bottom: 2rem;
   font-family: system-ui, sans-serif;
-  font-size: 16px;
-  line-height: 1.64;
+  font-size: 16.5px;
+  line-height: 1.62;
   overflow-wrap: anywhere;
 }
 
@@ -95,11 +95,6 @@
   line-height: 1.5;
 }
 
-#doc-content .textblock .image {
-  max-width: 42rem;
-  margin: 1.35rem 0;
-}
-
 #doc-content .textblock .image object {
   display: block;
   width: 100%;
@@ -127,7 +122,7 @@
   font-size: 0.93em;
 }
 
-@media screen and (max-width: 700px) {
+@media screen and (max-width: 767px) {
   #doc-content .contents .textblock {
     font-size: 15.5px;
   }
@@ -175,7 +170,7 @@ ul.page-outline .item .arrow {
   flex-shrink: 0;
 }
 
-@media screen and (max-width: 700px) {
+@media screen and (max-width: 767px) {
   /* A wide signature may scroll independently of its explanation. */
   #doc-content .memitem {
     display: block !important;
@@ -208,4 +203,221 @@ ul.page-outline .item .arrow {
     padding: 0.42rem 0.3rem;
     font-size: 13px;
   }
+}
+
+/* Shared visual language for the pricing guide and the C++ reference. */
+html:root {
+  --ink: #163536;
+  --teal: #006555;
+  --quiet: #486063;
+  --rule: #cbdad4;
+  --paper: #fff;
+  --wash: #f5f8f7;
+  --selected: #dceee7;
+  --focus: #7341ba;
+  --font-family-nav: system-ui, sans-serif;
+  --font-family-monospace: ui-monospace, Consolas, monospace;
+  --page-foreground-color: var(--ink);
+  --page-link-color: var(--teal);
+  --page-visited-link-color: var(--teal);
+  --page-external-link-color: var(--teal);
+  --header-background-color: var(--paper);
+  --header-separator-color: var(--rule);
+  --group-header-color: var(--ink);
+  --group-header-separator-color: var(--rule);
+  --nav-foreground-color: var(--ink);
+  --nav-background-color: var(--wash);
+  --nav-splitbar-bg-color: var(--rule);
+  --nav-text-normal-color: var(--ink);
+  --nav-menu-background-color: var(--paper);
+  --nav-menu-foreground-color: var(--ink);
+  --nav-menu-active-bg: var(--selected);
+  --nav-border-color: var(--rule);
+  --nav-arrow-color: var(--quiet);
+  --nav-menu-button-color: var(--teal);
+  --title-separator-color: var(--rule);
+  --table-cell-border-color: var(--rule);
+  --table-header-background-color: var(--wash);
+  --table-header-foreground-color: var(--ink);
+  --fragment-background-color: var(--wash);
+  --fragment-border-color: var(--rule);
+  --fragment-foreground-color: var(--ink);
+  --search-foreground-color: var(--quiet);
+  --search-results-background-color: var(--paper);
+  --search-results-foreground-color: var(--ink);
+  --search-box-border-color: var(--quiet);
+  --code-keyword-color: var(--teal);
+  --code-comment-color: var(--quiet);
+}
+
+@media (prefers-color-scheme: dark) {
+  html:root {
+    --ink: #e8f0ed;
+    --teal: #8fe4c1;
+    --quiet: #bed1ce;
+    --rule: #425c5a;
+    --paper: #1b2325;
+    --wash: #202d2f;
+    --selected: #275148;
+    --focus: #d6c6ff;
+    --page-background-color: var(--paper);
+    --title-background-color: var(--paper);
+  }
+}
+
+#titlearea table { width: 100%; }
+#projectname {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  align-items: baseline;
+  color: var(--ink);
+  font: 650 1.15rem/1.45 system-ui, sans-serif;
+  letter-spacing: -0.02em;
+}
+#projectalign { padding: 12px 18px; }
+
+#projectname .source-revision {
+  font: 0.82rem/1.4 system-ui, sans-serif;
+  color: var(--quiet);
+  letter-spacing: normal;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+#top .sm-dox > li > a { font-size: 14px; font-weight: 550; }
+#nav-tree .label { font-size: 13px; }
+#nav-tree .item.selected a { color: var(--ink); font-weight: 630; }
+#nav-tree .item.selected { background: var(--selected); }
+#nav-tree .item { padding-block: 2px; }
+
+.skip-link {
+  position: fixed;
+  top: -10rem;
+  left: 1rem;
+  z-index: 10000;
+  background: var(--paper);
+  color: var(--teal);
+  padding: 12px;
+}
+
+.skip-link:focus { top: 1rem; }
+#main-menu-state:focus-visible + label,
+a:focus-visible,
+#main-menu a:focus-visible,
+#MSearchBox:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+#doc-content .headertitle { padding: 0; }
+#doc-content .headertitle .title {
+  margin: 0;
+  color: var(--ink);
+  font: 660 clamp(1.55rem, 2.3vw, 2.1rem)/1.16 system-ui, sans-serif;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+
+#doc-content .header {
+  background: none;
+  padding: 1.55rem 0 0.8rem;
+  border-bottom: 1px solid var(--rule);
+}
+
+#doc-content .header,
+#doc-content .contents { margin-inline: clamp(18px, 3vw, 44px); }
+
+#doc-content .textblock .fragment {
+  border-radius: 6px;
+  background: var(--wash);
+  border: 1px solid var(--rule);
+}
+
+#doc-content .textblock div.line {
+  font-family: var(--font-family-monospace);
+}
+
+#doc-content .textblock table.markdownTable {
+  display: block;
+  overflow-x: auto;
+  margin-block: 1rem;
+}
+
+#doc-content .textblock table.markdownTable :is(th,td) {
+  border: none;
+  border-bottom: 1px solid var(--rule);
+}
+
+#doc-content .textblock table.markdownTable th {
+  font-weight: 650;
+  background: var(--wash);
+  color: var(--ink);
+}
+
+#doc-content .textblock :is(.image, img.inline) {
+  display: block;
+  max-width: min(100%, 34rem);
+  height: auto;
+  margin: 1.35rem 0;
+}
+
+/* Retain the alternative text for readers who cannot see the chart. */
+#doc-content .textblock .image:has(object[data$="portfolio-risk-v040.svg"]) .caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@media screen and (max-width: 767px) {
+  #projectalign { padding: 9px 14px; }
+  #projectname { font-size: 1rem; }
+  #projectname .source-revision { font-size: 0.76rem; }
+  #doc-content .header { padding-top: 1.1rem; }
+  #doc-content .textblock { max-width: 100%; }
+  #doc-content .contents :is(.memdoc, .memtitle, dl, li, li a.el) { overflow-wrap: anywhere; }
+  #doc-content .textblock div.line { white-space: pre-wrap; }
+  #main-nav:has(#main-menu-state:checked) {
+    max-height: 68vh;
+    overflow: auto;
+  }
+}
+
+@media screen and (max-width: 767px) {
+  /* A full class name and its description share one row on wider screens. */
+  #doc-content table.directory {
+    table-layout: fixed;
+    width: 100%;
+  }
+  #doc-content .directory td {
+    display: block;
+    white-space: normal;
+    width: auto;
+    border: 0;
+    overflow-wrap: anywhere;
+    box-sizing: border-box;
+  }
+  #doc-content .directory td.entry {
+    padding-block: 0.35rem;
+    white-space: normal;
+  }
+  #doc-content .directory td.desc:not(:empty) {
+    padding: 0 0.5rem 0.6rem 2rem;
+  }
+}
+
+/* Fit a short list of search matches without covering the page. */
+#MSearchResultsWindow:has(div#MSearchResults) {
+  height: auto !important;
+  max-height: min(400px, 60vh);
+  max-width: calc(100vw - 22px);
+}
+
+#MSearchResultsWindow .SREntry {
+  line-height: 1.55;
+  padding-block: 0.35rem;
+  overflow-wrap: anywhere;
 }

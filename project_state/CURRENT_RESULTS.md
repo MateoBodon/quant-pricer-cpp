@@ -17,6 +17,17 @@ commands:
 
 ## Unreleased regression checks
 
+[Barrier Monte Carlo](../docs/Validation.md#knock-out-calls-and-the-stock-control)
+now ignores the terminal stock adjustment. For the one-year call with
+spot and strike 100 and a knock-out at 95, the old default returned
+0.01105. On the same paths the corrected result is 4.03112 with
+standard error 0.08053, against 4.09880 analytically. Two zero-rebate
+contracts that can never pay now return exactly zero even with `--cv`.
+The [schedule checks](../docs/Validation.md#scheduled-rates-and-barrier-rebates)
+cover a knock-in active at inception and a rebate paid before expiry.
+The [known issues](KNOWN_ISSUES.md) identify other calculations that
+remain unreliable.
+
 [American exercise](../docs/agent_runs/20261228_050028_ticket-101_american-exercise/RESULTS.md) now
 includes time zero. In the deterministic one-step check the price rose
 from zero to the exact payoff of 25. In a separate two-step tree the

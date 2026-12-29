@@ -1,43 +1,57 @@
-# quant-pricer-cpp
+# Option pricing guide
 
-Exercising a put today pays **25**. Committing to hold it until expiry
-is worth **24** today. Why would anyone wait?
+<span id="quant-pricer-cpp"></span>
 
-The holder can decide again next year. In the [two-step tree](../product/AMERICAN_EXERCISE.md),
-the stock either halves or doubles. Exercise after the fall and wait
-after the rise. That choice raises the put's value to **34**.
-The [build instructions](../../README.md) include a Python example
-that checks each decision against the C++ price.
+Start with a price you can check by hand, then use the same input
+conventions to price a portfolio. [Install the Python extension](../../README.md)
+to run the examples below. You can also build the C++ command-line
+program from the same source.
 
-## When the price is right and the hedge is wrong
+<a name="when-the-price-is-right-and-the-hedge-is-wrong"></a>
 
-Take a one-year call at zero volatility. Spot is 98, strike is 100,
-the interest rate is 5% and the dividend yield is 1%. The stock starts
-below the strike but will finish above it. Raising spot to 99 adds
-0.99005 to the price. The v0.4.0 library returned a delta of zero.
+## A call below the strike
 
-@image html forward-boundary.svg "The call starts to gain value at spot 96.08. Its slope at 98 is 0.99005."
+A one-year European call has strike 100, spot 98, a 5% continuously
+compounded interest rate and a 1% dividend yield. Set volatility to
+zero. The terminal price equals the forward,
+`98 × exp(0.04) ≈ 101.99946`. Discount the excess over 100 by
+`exp(−0.05)` to get today's price.
 
-[Move spot across the boundary](https://mateobodon.com/work/quant-pricer)
-or [derive the corrected sensitivities](../product/DETERMINISTIC_GREEKS.md).
-With positive volatility, the [time left to expiry](../product/FRACTIONAL_VEGA.md)
-helps explain why two otherwise similar positions can have different vegas.
+```python
+import pyquant_pricer as qp
+
+# Spot, strike, rate, dividend yield, volatility, years
+contract = (98, 100, 0.05, 0.01, 0, 1)
+print(f"{qp.bs_call(*contract):.6f}")
+print(f"{qp.bs_delta_call(*contract):.6f}")
+```
+
+The price is **1.901941** and delta is **0.990050**. If the second
+line prints zero, check which build of the extension Python loaded.
+The [zero-volatility calculation](../product/DETERMINISTIC_GREEKS.md)
+shows where the slope changes. The [interactive chart](https://mateobodon.github.io/quant-pricer-cpp/docs/images/zero-volatility.html)
+compares delta with a fresh price after a move.
 
 ## Price a book
 
-Use `quant::portfolio::price_risk` or Python’s `bs_portfolio_risk` for
-local sensitivities. For a shock large enough to cross a strike, reprice
-with `quant::portfolio::scenario_pnl` or `bs_portfolio_scenarios`.
-The [portfolio guide](../product/DERIVATIVES_SYSTEM_HUB.md) gives column
-order, units and signs.
+For a list of calls and puts, `quant::portfolio::price_risk`
+returns each price and the sensitivity of the whole book. Use
+`quant::portfolio::scenario_pnl` to reprice under a specific shock.
+The [portfolio guide](../product/DERIVATIVES_SYSTEM_HUB.md) works through
+a loss on a short put and gives the corresponding NumPy inputs.
+
+For a contract with only a few hours left, [keep the fractional day](../product/FRACTIONAL_VEGA.md)
+when calculating volatility risk. For a contract the holder can exercise
+early, the [American option guide](../product/AMERICAN_EXERCISE.md)
+compares a tree, a fitted exercise rule and a finite-difference grid.
 
 ## Check a numerical result
 
-A solver can meet its tolerance and still overprice a call by 31%.
-The [validation guide](../Validation.md) shows what a finer grid changes.
-The [results](../Results.md) explain which archived comparisons hold.
-The experimental Heston simulation has a known variance update error.
-Use the analytic method as the reference.
+A small sampling error can hide a biased estimate. For a knock-out call,
+one adjustment even changed the payoff into a put. The
+[validation guide](../Validation.md) gives a check you can reproduce
+and explains which settings to use on older builds.
 
-Codex implemented and checked the exercise and sensitivity corrections
-and prepared the current guides.
+The [numerical results](../Results.md) cover accuracy, timing and the
+known error in the Heston variance simulation. For European Heston
+prices, use the analytic implementation.

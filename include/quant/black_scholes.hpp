@@ -5,7 +5,7 @@
 
 namespace quant::bs {
 
-/// Standard normal PDF.
+/// Standard normal probability density.
 ///
 /// \param x input real value
 /// \return The density at x, exp(−x² / 2) / √(2π).
@@ -14,7 +14,7 @@ inline double normal_pdf(double x) {
     return INV_SQRT_2PI * std::exp(-0.5 * x * x);
 }
 
-/// Standard normal CDF (via erfc for tail stability).
+/// Standard normal cumulative probability, evaluated with erfc for tail stability.
 ///
 /// \param x input real value
 /// \return The probability that a standard normal variable is at most x, the area to the left of x.
@@ -23,7 +23,7 @@ inline double normal_cdf(double x) { return 0.5 * std::erfc(-x / std::sqrt(2.0))
 /// Black–Scholes input parameters.
 ///
 /// Convenience aggregate used by inline overloads.
-/// All values are expressed in spot units and year fractions.
+/// Express rates and volatility as annual decimals and time in years.
 struct Params {
     double spot;     // S
     double strike;   // K
@@ -33,7 +33,8 @@ struct Params {
     double time;     // T (years)
 };
 
-/// Helper: d1.
+/// Standardized log forward moneyness plus half the volatility over the term.
+/// Requires positive spot, strike, volatility and time.
 ///
 /// \param S spot price
 /// \param K strike
@@ -46,7 +47,7 @@ inline double d1(double S, double K, double r, double q, double sigma, double T)
     return (std::log(S / K) + (r - q + 0.5 * sigma * sigma) * T) / vol_sqrt_t;
 }
 
-/// Helper: d2 = d1 - sigma * sqrt(T).
+/// Subtract the volatility over the term from d1.
 ///
 /// \param d1_value the value of d1
 /// \param sigma volatility (per annum)
@@ -85,7 +86,7 @@ inline double put_price(const Params& p) {
     return put_price(p.spot, p.strike, p.rate, p.dividend, p.vol, p.time);
 }
 
-/// Greeks (per 1.0 change in inputs; vega per 1.0 vol unit).
+/// Change in call price per unit of spot.
 /// All Greeks returned are present-value sensitivities. Theta is calendar
 /// decay (minus the derivative in remaining time). At zero volatility and
 /// positive time, exercise is determined by the forward. At exact forward
@@ -93,17 +94,28 @@ inline double put_price(const Params& p) {
 /// derivative and gamma returns zero by convention (no finite derivative).
 /// At expiry only intrinsic delta survives, with midpoint slopes at S=K.
 double delta_call(double S, double K, double r, double q, double sigma, double T);
+/// Change in put price per unit of spot. The lower normal tail is evaluated directly.
 double delta_put(double S, double K, double r, double q, double sigma, double T);
+/// Second derivative in spot for a call or put. At a zero-volatility kink the function
+/// returns zero by convention because no finite second derivative exists.
 double gamma(double S, double K, double r, double q, double sigma, double T);
+/// Change in call or put price per unit of annual volatility. At zero volatility
+/// and a positive term the function uses the right derivative.
 double vega(double S, double K, double r, double q, double sigma, double T);
+/// Call price change per elapsed year at fixed spot. Returns zero at expiry.
 double theta_call(double S, double K, double r, double q, double sigma, double T);
+/// Put price change per elapsed year at fixed spot. Returns zero at expiry.
 double theta_put(double S, double K, double r, double q, double sigma, double T);
+/// Change in call price per unit of continuous annual interest rate.
 double rho_call(double S, double K, double r, double q, double sigma, double T);
+/// Change in put price per unit of continuous annual interest rate.
 double rho_put(double S, double K, double r, double q, double sigma, double T);
 
-/// Implied volatility from price using a robust bracketed solver.
-/// Returns NaN if no solution is found within [1e-6, 5.0].
+/// Solve for annual volatility from a call price. The lower endpoint is 1e-6.
+/// The upper bracket starts at 5 and can expand. A price below the discounted
+/// intrinsic bound beyond tolerance or above the expanded bracket returns NaN.
 double implied_vol_call(double S, double K, double r, double q, double T, double price);
+/// Solve for annual volatility from a put price with the same bracket as implied_vol_call.
 double implied_vol_put(double S, double K, double r, double q, double T, double price);
 
 } // namespace quant::bs

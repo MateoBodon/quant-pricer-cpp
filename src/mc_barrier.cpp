@@ -37,8 +37,45 @@ bool barrier_triggered(const BarrierSpec& spec, double S) {
     return is_up_barrier(spec) ? (S >= spec.B) : (S <= spec.B);
 }
 
+struct StepParameters {
+    double rate;
+    double dividend;
+    double vol;
+};
+
+StepParameters at_time(const McParams& p, double t) {
+    return {p.rate_schedule ? p.rate_schedule->value(t) : p.rate,
+            p.dividend_schedule ? p.dividend_schedule->value(t) : p.dividend,
+            p.vol_schedule ? p.vol_schedule->value(t) : p.vol};
+}
+
+// A barrier already knocked in has the terminal law of a vanilla option.
+// Match the path engine's step midpoints and average variance, not volatility.
+double active_vanilla(const McParams& p, double strike, OptionType opt) {
+    StepParameters effective{p.rate, p.dividend, p.vol};
+    if (p.time > 0.0 && (p.rate_schedule || p.dividend_schedule || p.vol_schedule)) {
+        const int steps = std::max(1, p.num_steps);
+        const double dt = p.time / steps;
+        double r = 0.0, q = 0.0, variance = 0.0;
+        for (int i = 0; i < steps; ++i) {
+            const auto v = at_time(p, (i + 0.5) * dt);
+            r += v.rate;
+            q += v.dividend;
+            variance += v.vol * v.vol;
+        }
+        effective = {r / steps, q / steps, std::sqrt(variance / steps)};
+    }
+    return opt == OptionType::Call
+               ? bs::call_price(p.spot, strike, effective.rate, effective.dividend, effective.vol, p.time)
+               : bs::put_price(p.spot, strike, effective.rate, effective.dividend, effective.vol, p.time);
+}
+
 double crossing_probability(double S_prev, double S_next, double B, double sigma, double dt,
                             bool up_barrier) {
+    // Endpoints are checked before this conditional bridge calculation.
+    if (sigma == 0.0 || dt == 0.0) {
+        return 0.0;
+    }
     if (up_barrier) {
         if (S_prev >= B || S_next >= B) {
             return 1.0;
@@ -98,11 +135,10 @@ struct BarrierMcContext {
     bool use_schedule;
     std::vector<double> drift_step;
     std::vector<double> sigma_step;
+    std::vector<double> rebate_discount;
     double discount;
-    double cv_expectation;
     bool knock_out;
     bool up_barrier;
-    bool use_cv;
 };
 
 struct WorkerContext {
@@ -172,7 +208,10 @@ double run_path(const BarrierMcContext& ctx, const std::vector<double>& incremen
                 knocked_out = true;
                 if (ctx.barrier.rebate > 0.0) {
                     const double tau = dt * static_cast<double>(i + 1);
-                    rebate_pv = ctx.barrier.rebate * std::exp(-ctx.params.rate * tau);
+                    const double discount = ctx.rebate_discount.empty()
+                                                ? std::exp(-ctx.params.rate * tau)
+                                                : ctx.rebate_discount[static_cast<std::size_t>(i)];
+                    rebate_pv = ctx.barrier.rebate * discount;
                 }
                 logS = logS_next;
                 S_prev = S_next;
@@ -186,6 +225,8 @@ double run_path(const BarrierMcContext& ctx, const std::vector<double>& incremen
         S_prev = S_next;
     }
 
+    // A terminal stock control centered on its unconditional expectation is
+    // biased when applied only to survivors. Use the contract payoff directly.
     if (ctx.knock_out) {
         if (knocked_out) {
             if (rebate_pv > 0.0) {
@@ -195,24 +236,14 @@ double run_path(const BarrierMcContext& ctx, const std::vector<double>& incremen
         }
         const double payoff = (ctx.opt == OptionType::Call) ? std::max(0.0, S_prev - ctx.strike)
                                                             : std::max(0.0, ctx.strike - S_prev);
-        double sample = ctx.discount * payoff;
-        if (ctx.use_cv) {
-            const double cv_obs = ctx.discount * S_prev;
-            sample += (ctx.cv_expectation - cv_obs);
-        }
-        return sample;
+        return ctx.discount * payoff;
     }
 
     // knock-in
     if (knocked_in) {
         const double payoff = (ctx.opt == OptionType::Call) ? std::max(0.0, S_prev - ctx.strike)
                                                             : std::max(0.0, ctx.strike - S_prev);
-        double sample = ctx.discount * payoff;
-        if (ctx.use_cv) {
-            const double cv_obs = ctx.discount * S_prev;
-            sample += (ctx.cv_expectation - cv_obs);
-        }
-        return sample;
+        return ctx.discount * payoff;
     }
 
     return ctx.barrier.rebate * ctx.discount;
@@ -321,15 +352,6 @@ quant::stats::Welford simulate_range(std::uint64_t begin, std::uint64_t end, std
 
 } // namespace
 
-bool control_variate_enabled(bool request, const BarrierSpec& spec) {
-    if (!request)
-        return false;
-    if (spec.type == BarrierType::DownIn || spec.type == BarrierType::UpIn) {
-        return false;
-    }
-    return true;
-}
-
 McResult price_barrier_option(const McParams& base, double strike, OptionType opt,
                               const BarrierSpec& barrier) {
     if (base.num_paths == 0) {
@@ -351,10 +373,7 @@ McResult price_barrier_option(const McParams& base, double strike, OptionType op
             const double value = barrier.rebate;
             return McResult{McStatistic{value, 0.0, value, value}};
         }
-        const double vanilla =
-            (opt == OptionType::Call)
-                ? ::quant::bs::call_price(base.spot, strike, base.rate, base.dividend, base.vol, base.time)
-                : ::quant::bs::put_price(base.spot, strike, base.rate, base.dividend, base.vol, base.time);
+        const double vanilla = active_vanilla(base, strike, opt);
         return McResult{McStatistic{vanilla, 0.0, vanilla, vanilla}};
     }
 
@@ -384,36 +403,36 @@ McResult price_barrier_option(const McParams& base, double strike, OptionType op
                          false,
                          {},
                          {},
-                         0.0,
+                         {},
                          0.0,
                          is_knock_out(barrier),
-                         is_up_barrier(barrier),
-                         control_variate_enabled(base.control_variate, barrier)};
+                         is_up_barrier(barrier)};
 
     bool has_schedule =
         base.rate_schedule.has_value() || base.dividend_schedule.has_value() || base.vol_schedule.has_value();
     double integrated_rate = 0.0;
-    double integrated_div = 0.0;
     if (has_schedule) {
         ctx.use_schedule = true;
         ctx.drift_step.resize(static_cast<std::size_t>(steps));
         ctx.sigma_step.resize(static_cast<std::size_t>(steps));
+        const bool discount_rebates = ctx.knock_out && barrier.rebate > 0.0 && base.rate_schedule.has_value();
+        if (discount_rebates) {
+            ctx.rebate_discount.reserve(static_cast<std::size_t>(steps));
+        }
         for (int i = 0; i < steps; ++i) {
             const double mid = (static_cast<double>(i) + 0.5) * dt;
-            const double r = base.rate_schedule ? base.rate_schedule->value(mid) : base.rate;
-            const double q = base.dividend_schedule ? base.dividend_schedule->value(mid) : base.dividend;
-            const double sig = base.vol_schedule ? base.vol_schedule->value(mid) : base.vol;
+            const auto [r, q, sig] = at_time(base, mid);
             ctx.drift_step[static_cast<std::size_t>(i)] = (r - q - 0.5 * sig * sig) * dt;
             ctx.sigma_step[static_cast<std::size_t>(i)] = sig;
             integrated_rate += r * dt;
-            integrated_div += q * dt;
+            if (discount_rebates) {
+                ctx.rebate_discount.push_back(std::exp(-integrated_rate));
+            }
         }
     } else {
         integrated_rate = base.rate * base.time;
-        integrated_div = base.dividend * base.time;
     }
     ctx.discount = std::exp(-integrated_rate);
-    ctx.cv_expectation = base.spot * std::exp(-integrated_div);
 
     std::unique_ptr<qmc::SobolSequence> sobol;
     if (use_qmc) {

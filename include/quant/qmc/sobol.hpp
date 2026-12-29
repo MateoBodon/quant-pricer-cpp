@@ -8,6 +8,7 @@
 
 namespace quant::qmc {
 
+/// Generate indexed Sobol points in up to 64 dimensions, with an optional digital shift.
 class SobolSequence {
   public:
     static constexpr std::size_t kMaxSupportedDimension = 64;

@@ -1,41 +1,105 @@
-# RUNBOOK
+# Building and testing quant-pricer-cpp
 
-How to run, test, and debug this repo.
+<a name="runbook"></a>
+
+For a first price, follow the [README](../README.md). To link the
+library from another C++ project or run the full test suite, use a
+full checkout with its submodules. The instructions below use a POSIX
+shell, Python 3.12, a C++20 compiler and CMake 3.20 or later for the
+consumer example.
 
 ## Setup
-- `pip install -r requirements-dev.txt`
+
+Start at the repository root. If you used the sparse checkout from the
+README, run `git sparse-checkout disable` first to bring in the scripts,
+tests and examples used below.
+
+```sh
+git submodule update --init --recursive
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+```
 
 ## Build
-- `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release`
-- `cmake --build build -j`
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DPython3_EXECUTABLE="$(command -v python)" \
+  -DQUANT_ENABLE_OPENMP=OFF
+cmake --build build --target unit_tests quant_cli -j 1
+```
+
+For an installed Python extension, run `python -m pip install .`
+in the activated environment. For binding tests in CTest instead,
+install `pybind11`, add `-DQUANT_ENABLE_PYBIND=ON` and
+`-Dpybind11_DIR="$(python -m pybind11 --cmakedir)"` to the CMake
+configuration and build the `pyquant_pricer` target too.
+
+## Link from CMake
+
+Install the C++ component into a local directory and point the
+[consumer project](../examples/consumer-cmake/CMakeLists.txt) at it.
+
+```sh
+cmake --install build --prefix "$PWD/build/prefix" --component cpp
+cmake -S examples/consumer-cmake -B build/consumer \
+  -DCMAKE_PREFIX_PATH="$PWD/build/prefix"
+cmake --build build/consumer
+build/consumer/probe
+```
+
+The [example](../examples/consumer-cmake/main.cpp) prices a one-year
+European call with spot and strike 100, a 3% rate, a 1% yield and
+20% volatility. Expect `8.82732`. In your own CMake project, use
+`find_package(quant-pricer CONFIG REQUIRED)` and link
+`quant_pricer::quant_pricer`. The example uses its shorter alias
+`quant_pricer`.
 
 ## Test
-- `ctest --test-dir build -L FAST --output-on-failure`
 
-## Reproduce (fast + sample)
-- `REPRO_FAST=1 WRDS_USE_SAMPLE=1 ./scripts/reproduce_all.sh`
+```sh
+ctest --test-dir build -L FAST --output-on-failure
+```
 
-## WRDS sample pipeline
-- `WRDS_USE_SAMPLE=1 python3 -m wrds_pipeline.pipeline --fast`
+The [validation guide](Validation.md) gives smaller checks for pricing
+formulas and exercise decisions. The FAST suite uses local inputs.
+The separate MARKET tests require appropriate access. No market-data
+account is needed for the examples here.
 
-## WRDS real-data export (AX162-S / worker_default)
-- Sample run (aggregates only):
-  - `WRDS_USE_SAMPLE=1 python3 -m wrds_pipeline.pipeline --fast --dateset wrds_pipeline_dates_panel.yaml`
-  - `WRDS_USE_SAMPLE=1 QUANT_MACHINE_LABEL=AX162-S python3 scripts/wrds_realdata_metrics_export.py --wrds-root docs/artifacts/wrds --use-sample --out artifacts/_local/wrds_local/metrics_export_sample.json --out-md artifacts/_local/wrds_local/metrics_export_sample.md`
-- Local parquet run (writes to gitignored root):
-  - AX162-S (parquet root at `/srv/data/wrds/wrds`):
-    - `RUN_ID=wrds_local_$(date +%Y%m%d_%H%M%S)`
-    - `WRDS_LOCAL_ROOT=/srv/data/wrds/wrds python3 -m wrds_pipeline.pipeline --fast --dateset wrds_pipeline_dates_panel.yaml --output-root artifacts/_local/wrds_local/$RUN_ID`
-    - `WRDS_LOCAL_ROOT=/srv/data/wrds/wrds QUANT_MACHINE_LABEL=AX162-S python3 scripts/wrds_realdata_metrics_export.py --wrds-root artifacts/_local/wrds_local/$RUN_ID --out artifacts/_local/wrds_local/$RUN_ID/metrics_export_local.json --out-md artifacts/_local/wrds_local/$RUN_ID/metrics_export_local.md`
-  - worker_default (WRDS_LOCAL_ROOT allowlist is `/srv/data/wrds`; parquet root nested at `/srv/data/wrds/wrds`):
-    - Clone `wrds_pipeline_dates_panel.yaml` with `wrds_local_root: /srv/data/wrds/wrds`.
-    - `RUN_ID=wrds_local_$(date +%Y%m%d_%H%M%S)`
-    - `WRDS_LOCAL_ROOT=/srv/data/wrds python3 -m wrds_pipeline.pipeline --fast --dateset <local_dateset>.yaml --output-root artifacts/_local/wrds_local/$RUN_ID`
-    - `WRDS_LOCAL_ROOT=/srv/data/wrds QUANT_MACHINE_LABEL=worker_default python3 scripts/wrds_realdata_metrics_export.py --wrds-root artifacts/_local/wrds_local/$RUN_ID --out artifacts/_local/wrds_local/$RUN_ID/metrics_export_local.json --out-md artifacts/_local/wrds_local/$RUN_ID/metrics_export_local.md`
-  - Local runs write provenance to `artifacts/_local/wrds_local/<run_id>/manifest_local.json` unless `QUANT_MANIFEST_PATH` is set.
-  - Note: `WRDS_LOCAL_ROOT` must resolve to a directory that contains `raw/optionm` parquet directories (often `/srv/data/wrds/wrds`). If your data lives elsewhere, set `wrds_local_root` in a dateset clone.
-  - Parquet reads require `pyarrow` (or `fastparquet`) installed in the venv.
+For memory and undefined behavior checks on supported compilers, configure
+a separate directory with `-DQUANT_ENABLE_SANITIZERS=ON` and OpenMP off.
+
+<a name="wrds-real-data-export-ax162-s--worker_default"></a>
+
+<a name="wrds-sample-pipeline"></a>
+
+<a name="reproduce-fast--sample"></a>
+
+## Reproduce the archived workflow
+
+The following command replaces generated results. Use a disposable
+full checkout with the original reports preserved elsewhere.
+
+```sh
+REPRO_FAST=1 WRDS_USE_SAMPLE=1 ./scripts/reproduce_all.sh
+```
+
+The sample uses model inputs. It exercises the reporting code without
+providing evidence of market fit. The [frozen inputs](../data/regression/README.md)
+remain separate from new runs. A current build can legitimately produce
+different numbers from an older revision. Use the [results guide](Results.md)
+to compare like workloads.
 
 ## Common troubleshooting
-- If CMake cache is stale, remove the build directory and reconfigure.
-- If Python deps are missing, rerun the setup command.
+
+- **Missing submodule.** Check `git submodule status`. Initialize missing
+  dependencies before configuring CMake again.
+- **Python loads an older build.** Run
+  `python -IB -c "import pyquant_pricer as q; print(q.__file__)"`.
+  Check that the path belongs to the active environment. Reinstall from
+  the intended commit. The extension still reports version 0.4.0 after
+  several source corrections.
+- **Wrong compiler or Python interpreter.** Pick an unused build
+  directory and configure it with the intended tools. A CMake cache
+  retains the original choices.

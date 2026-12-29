@@ -1,4 +1,5 @@
-/// Simple piecewise-constant term structures for r(t), q(t), sigma(t)
+/// @file
+/// Piecewise constant rates, dividend yields and volatilities.
 #pragma once
 
 #include <algorithm>
@@ -7,6 +8,9 @@
 
 namespace quant {
 
+/// Supply matching, nonempty vectors and strictly increasing end times.
+/// The value at an end time belongs to the interval ending there.
+/// Beyond the final end time the function returns the last value.
 struct PiecewiseConstant {
     std::vector<double> times;  // strictly increasing, terminal time inclusive
     std::vector<double> values; // same size as times (value on (t_{i-1}, t_i])

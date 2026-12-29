@@ -6,6 +6,8 @@
 
 namespace quant::qmc {
 
+/// Transform independent standard normal draws into Brownian increments in time order.
+/// The transform uses internal scratch space. Use a separate instance per concurrent caller.
 class BrownianBridge {
   public:
     BrownianBridge(std::size_t steps, double maturity);

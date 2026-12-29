@@ -1,17 +1,20 @@
-# project_state
+# Implementation records
 
-This folder is the repo’s **high-signal memory** for AI planning.
+<a name="project_state"></a>
 
-Keep these documents:
-- accurate
-- short
-- practical
+Start with [known issues](KNOWN_ISSUES.md) when checking a price or
+choosing a solver. The [results page](CURRENT_RESULTS.md) separates new
+regression checks from the earlier measurements. The
+[pricing guides](../README.md) and [build instructions](../docs/RUNBOOK.md)
+describe the current interfaces.
 
-A fresh GPT session should be able to answer:
-- What is this repo?
-- How do I run/test it?
-- What are the modules?
-- What is broken?
-- What should happen next?
+The [index](INDEX.md) links to the architecture, module inventory
+and experiment notes. Several files are generated snapshots. Check
+the source revision and date at the top before using a command or
+interpreting a result. The [condensed roadmap](ROADMAP.md) describes
+an earlier plan. The [numerical priorities](../ROADMAP%20%281%29.md)
+cover the outstanding checks.
 
-Generated artifacts live in `_generated/`.
+Local reports go in `_generated/`. They can include paths, status and
+uncommitted changes. Check the [tracking policy](../TRACKING_POLICY.md)
+before sharing a report.

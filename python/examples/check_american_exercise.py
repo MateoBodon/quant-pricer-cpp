@@ -1,7 +1,7 @@
-"""Finite exercise decisions and a European control, via the installed binding.
+"""Check early exercise against exact tree values and a European call price.
 
 Run with Python 3.12 and pyquant_pricer built from the accompanying source.
-OpenAI Codex prepared these mathematical checks. No market inputs are used.
+See docs/product/AMERICAN_EXERCISE.md for the model and derivations.
 """
 
 from fractions import Fraction

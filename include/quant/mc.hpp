@@ -15,16 +15,18 @@ namespace quant::mc {
 ///
 /// Configure the simulation engine, variance reduction, and RNG sampler.
 struct McParams {
-    double spot;             // S0
-    double strike;           // K
-    double rate;             // r
-    double dividend;         // q
-    double vol;              // sigma
-    double time;             // T
-    std::uint64_t num_paths; // number of primary paths (antithetic doubles effective)
-    std::uint64_t seed;      // RNG seed
+    double spot;     // S0
+    double strike;   // K
+    double rate;     // r
+    double dividend; // q
+    double vol;      // sigma
+    double time;     // T
+    /// Number of primary paths. With antithetics each pair gives one observation.
+    std::uint64_t num_paths;
+    std::uint64_t seed; // RNG seed
     bool antithetic{true};
-    bool control_variate{true}; // control variate on discounted S_T vs E[S_T]
+    /// Use the discounted terminal stock control for vanilla pricing. Barrier solvers ignore it.
+    bool control_variate{true};
     quant::rng::Mode rng{quant::rng::Mode::Counter};
     enum class Qmc { None, Sobol, SobolScrambled };
     enum class Bridge { None, BrownianBridge };
@@ -37,7 +39,9 @@ struct McParams {
     std::optional<quant::PiecewiseConstant> vol_schedule{};
 };
 
-/// Summary of a Monte Carlo estimator (mean, standard error, 95% CI)
+/// Mean, standard error and normal interval for independent sampling units.
+/// Points from one Sobol sequence are dependent. Use separate randomized runs
+/// to assess the dispersion of a quasi-Monte Carlo estimate.
 struct McStatistic {
     double value;     // sample mean
     double std_error; // standard error of the estimate
@@ -50,7 +54,7 @@ struct McResult {
     McStatistic estimate; // price estimate and uncertainty
 };
 
-/// Price European call via terminal payoff; uses streaming for cache friendliness.
+/// Price a European call from its discounted terminal payoff.
 ///
 /// Uses GBM analytic terminal distribution, optional antithetic and control variates.
 /// Supports Sobol quasi Monte Carlo sequences (with optional scramble) and Brownian
@@ -66,7 +70,7 @@ struct GreeksResult {
     McStatistic theta;       // finite-difference in time with common RNG
 };
 
-/// Monte Carlo Greeks under GBM.
+/// Monte Carlo sensitivities under geometric Brownian motion.
 /// - Delta: pathwise estimator
 /// - Vega: likelihood-ratio estimator at positive volatility
 /// - Gamma: likelihood-ratio and mixed estimators
