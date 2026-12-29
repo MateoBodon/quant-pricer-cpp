@@ -14,6 +14,67 @@
     page.hash = '';
     base.href = page.href;
   }
+
+  const content = document.getElementById('doc-content');
+  if (content) {
+    content.setAttribute('role', 'main');
+    content.tabIndex = -1;
+    const skip = document.createElement('a');
+    skip.className = 'skip-link';
+    skip.href = '#doc-content';
+    skip.textContent = 'Skip to content';
+    document.body.prepend(skip);
+
+    const title = content.querySelector('.headertitle .title');
+    if (title) {
+      title.setAttribute('role', 'heading');
+      title.setAttribute('aria-level', '1');
+    }
+
+    // Doxygen starts subsections at h1 even when a page title is present.
+    for (const heading of content.querySelectorAll('.textblock :is(h1,h2,h3,h4)')) {
+      heading.setAttribute('aria-level', String(Number(heading.tagName[1]) + 1));
+    }
+
+    // Doxygen renders a Markdown SVG as an object followed by its alternative text.
+    for (const chart of content.querySelectorAll('.image object[data$=".svg"]')) {
+      const caption = chart.parentElement.querySelector('.caption');
+      if (caption) {
+        chart.setAttribute('role', 'img');
+        chart.setAttribute('aria-label', caption.textContent.trim());
+        caption.setAttribute('aria-hidden', 'true');
+      }
+    }
+  }
+
+  // Keep the Pages commit link alongside the project name.
+  const project = document.getElementById('projectname');
+  const revision = document.querySelector('body > div > a[href*="/quant-pricer-cpp/commit/"]');
+  if (project && revision) {
+    const banner = revision.parentElement;
+    revision.removeAttribute('style');
+    revision.className = 'source-revision';
+    revision.prepend('Source ');
+    project.append(revision);
+    banner.remove();
+  }
+
+  function labelNavigation() {
+    const menu = document.getElementById('main-nav');
+    if (menu) {
+      menu.setAttribute('role', 'navigation');
+      menu.setAttribute('aria-label', 'Reference');
+      const labels = { 'index.html': 'Pricing guide', 'pages.html': 'All guides' };
+      for (const link of menu.querySelectorAll('#main-menu > li > a')) {
+        const target = link.getAttribute('href');
+        if (labels[target]) link.textContent = labels[target];
+      }
+    }
+    const search = document.getElementById('MSearchField');
+    if (search) search.setAttribute('aria-label', 'Search the C++ reference');
+  }
+  if (window.jQuery) window.jQuery(labelNavigation);
+  else labelNavigation();
 })();
 </script>
 </body>

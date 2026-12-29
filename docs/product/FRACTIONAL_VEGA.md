@@ -1,64 +1,88 @@
-# How much volatility risk remains before expiry?
+# Vega in the last hours before expiry
 
-Vega measures the change in value per unit change in annualized
-volatility. One percentage point means a change of 0.01. For the first
-order change in position value, multiply the reported vega by 0.01.
-The [portfolio API](DERIVATIVES_SYSTEM_HUB.md) already includes the
-quantity and its sign.
+<a name="how-much-volatility-risk-remains-before-expiry"></a>
+
+At the money, an option with six hours left can have about half the
+volatility exposure of one with a full day left. Rounding both
+maturities to a day would hide the difference. Rounding the first
+down to zero would erase its vega altogether.
+
+Consider a European option with spot and strike both 100, a 20%
+annual volatility and zero interest and dividend rates. The
+Black–Scholes formula gives the same vega for a call and a put.
+
+| Time left | Vega per option |
+| --- | ---: |
+| 24 hours | 2.08813 |
+| 6 hours | 1.04408 |
+
+Vega is the derivative with respect to annual volatility in decimal
+units. For a move from 20% to 21%, multiply by 0.01. Six hours before
+expiry, that gives a gain of about 0.01044 for one long option. For a
+short position the sign reverses. The [portfolio API](DERIVATIVES_SYSTEM_HUB.md)
+already includes the signed quantity.
 
 ## Why the fraction of a day matters
 
-Let `S` be spot, `K` strike, `r` the continuously compounded rate,
-`q` the continuous dividend yield, `σ` volatility, `T` years to expiry
-and `n` signed quantity. For positive volatility and time, a European
-call and put with these inputs have the same Black–Scholes vega.
+Let `S` denote spot, `K` strike, `T` years remaining, `σ` annual
+volatility, `r` the continuously compounded rate, `q` the continuous
+dividend yield and `n` the signed quantity. For positive time and
+volatility, the position's vega is
 
 ```text
 d₁   = (log(S / K) + (r − q + σ² / 2) T) / (σ √T)
 vega = n S exp(−qT) exp(−d₁² / 2) √(T / (2π))
 ```
 
-At the forward strike, `K = S exp((r − q)T)`, the first term in the
-numerator cancels the carry. This leaves `d₁ = σ √T / 2`. After dividing
-by discounted spot and quantity, the remaining factor is
+At the forward strike, `K = S exp((r − q)T)`, the log price ratio
+cancels the carry. Then `d₁ = σ √T / 2` and
 
 ```text
-vega / (n S exp(−qT)) = exp(−σ²T / 8) √(T / (2π))
+vega = n S exp(−qT) exp(−σ²T / 8) √(T / (2π))
 ```
 
-For a nonzero position near expiry this scales with the square root
-of time. A few hours can be a large fraction of the remaining life.
-Away from the forward strike, changing time also changes how far the
-option lies from that strike in units of volatility.
+Near expiry, both exponential factors are close to one. Reducing
+the remaining time by a factor of four roughly halves the square
+root term. Away from the forward strike the same rule of thumb can
+fail. Time also affects how far the strike lies from the forward
+in units of volatility.
 
 ## Check the derivative
 
-After [building the extension](../../README.md), run
+With the [Python extension](../../README.md) installed, calculate the
+two entries using a 365-day year.
 
-```bash
+```python
+import pyquant_pricer as qp
+
+for hours in (24, 6):
+    years = hours / (24 * 365)
+    print(f"{qp.bs_vega(100, 100, 0, 0, .20, years):.5f}")
+```
+
+For the signed portfolio calculation, run
+
+```sh
 python -IB tests/test_fractional_vega.py -v
 ```
 
-The [test](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/tests/test_fractional_vega.py)
-compares reported vega with the formula above and with the centered
-slope of the signed position value `V`.
+The [test](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/tests/test_fractional_vega.py)
+checks the formula and a centered difference of position value `V`.
 
 ```text
-slope = (V(σ + h) − V(σ − h)) / (2h)     h = 0.00001
+h = 0.00001
+slope = (V(σ + h) − V(σ − h)) / (2h)
 ```
 
-The formula check uses absolute and relative tolerances of `1e-10`.
-The slope check uses `2e-6` for each. The allowed error is the absolute
-tolerance plus the relative tolerance times the absolute reference.
+The formula check allows `1e-10` in absolute and relative error. The
+slope check uses `2e-6` for each. Each tolerance is the absolute
+allowance plus the relative allowance times the magnitude of the
+reference. As a negative control, the test rounds time for vega alone.
+The positions include eighths of a day so the test can detect that change.
 
-The test measures time in years of 365 days. It keeps eighths of a day
-in the input and covers both long and short positions. A separate
-negative control rounds time for vega alone. That change exists only
-in the test. Whole-day maturities cannot detect it.
-
-A common time error in both price and vega could still pass a slope
-check. A [separate QuantLib calculation](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/agent_runs/20261227_054837_ticket-100_fractional-vega/COMMANDS.md)
-kept the fractional times. The [recorded comparison](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/agent_runs/20261227_054837_ticket-100_fractional-vega/TESTS.md)
-found an absolute difference below `2e-13` on that host across the
-192 test positions. For zero volatility or expiry, use the
+If both value and vega use the same rounded maturity, the slope check
+can still pass. A [separate QuantLib calculation](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/agent_runs/20261227_054837_ticket-100_fractional-vega/COMMANDS.md)
+kept the fractional times. Its [recorded differences](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/agent_runs/20261227_054837_ticket-100_fractional-vega/TESTS.md)
+were below `2e-13` in absolute value across the 192 positions on that
+host. At expiry or zero volatility, use the
 [boundary conventions](DETERMINISTIC_GREEKS.md).

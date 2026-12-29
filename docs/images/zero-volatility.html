@@ -4,91 +4,119 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
-<title>When delta misses the turn · quant-pricer-cpp</title>
+<title>Delta and full repricing · quant-pricer-cpp</title>
 <style>
-:root{--paper:#faf9f5;--ink:#162f32;--muted:#485e60;--line:#cdd8d2;--curve:#00685d;--guess:#ad4219;--tint:#e1eee8}
+:root{--ink:#163536;--muted:#486063;--paper:#fcfdfb;--shade:#edf4f1;--line:#cbdad4;--curve:#006b5a;--estimate:#a33f14;--focus:#7341ba}
 *{box-sizing:border-box}
-body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
-main{max-width:1100px;margin:auto;padding:26px clamp(16px,4vw,48px) 32px}
-header{display:flex;gap:.6em 2em;flex-wrap:wrap;justify-content:space-between;border-bottom:1px solid var(--ink);padding-bottom:12px;color:var(--curve);font-size:.83rem;letter-spacing:.08em;text-transform:uppercase;font-weight:650}
-h1,h2{font-family:Georgia,serif;font-weight:400;letter-spacing:-.03em;line-height:1.1;margin:0}
-h1{font-size:clamp(2.1rem,5vw,3.6rem);margin:24px 0 12px}
-h2{font-size:1.7rem}
-p{margin:.55em 0}
-.intro{max-width:64ch;color:var(--muted);font-size:1.08rem}
-.presets{display:flex;flex-wrap:wrap;gap:.45rem;margin:20px 0}
-button,select,input{font:inherit;color:inherit;accent-color:var(--curve);cursor:pointer;min-height:44px}
-button,select{border-radius:5px;padding:7px 12px;background:white;border:1px solid #829a96}
-button{font-weight:550;font-size:.92rem}
-button:hover,button[aria-pressed=true]{background:var(--curve);border-color:var(--curve);color:white}
-:focus-visible{outline:3px solid #7946b1;outline-offset:3px}
-.layout{display:grid;grid-template-columns:minmax(0,1fr) 19rem;align-items:start;gap:32px}
-figure{margin:0;min-width:0}
-.legend{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;color:var(--muted);font-size:.88rem}
-.legend span:before{content:"";display:inline-block;width:1.7rem;border-top:3px solid var(--curve);vertical-align:middle;margin-right:6px}
-.legend span+span:before{border-top:2px dashed var(--guess)}
+[hidden]{display:none!important}
+body > div:first-child:has(> a[href*="/commit/"]){background:var(--shade)!important;color:var(--muted)!important;text-align:center}
+body > div:first-child a{color:var(--curve)!important}
+body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.48 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1110px;margin:auto;padding:18px clamp(16px,4vw,52px) 32px}
+nav,.switches,.legend,.move,.heading{display:flex;align-items:center;flex-wrap:wrap}
+nav,.move,.heading{justify-content:space-between;gap:.25rem 1rem}
+nav{border-bottom:1px solid var(--line);padding-bottom:14px;font-size:.92rem}
+a{color:var(--curve);text-underline-offset:.21em;text-decoration-thickness:1px}
+nav a:first-child{font-weight:670;text-decoration:none}
+a:hover{text-decoration:underline;text-decoration-thickness:2px}
+h1,h2{margin:0;line-height:1.13;letter-spacing:-.034em}
+h1{font-family:Georgia,serif;font-size:clamp(2rem,4.4vw,3.2rem);font-weight:400}
+h2{font-size:1.22rem;font-weight:625}
+p,figure,dl,dd{margin:0}
+.heading{margin:25px 0 16px;gap:1rem}
+.switches,.steps{gap:.34rem}
+button,select,input,summary{font:inherit;color:inherit;cursor:pointer;accent-color:var(--curve);min-height:44px}
+button,select{background:#fff;border:1px solid #8aa6a0;border-radius:6px;padding:.49rem .75rem}
+button{font-size:.9rem;font-weight:540}
+button:enabled:hover{background:var(--shade)}
+button[aria-pressed=true],button[aria-pressed=true]:hover{background:var(--curve);border-color:var(--curve);color:white}
+button:disabled{opacity:.38;cursor:default}
+:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+#recovery, noscript p{margin-bottom:1rem;color:var(--estimate)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 19rem;gap:clamp(24px,4vw,52px);align-items:start}
+figure{min-width:0}
+.summary{border-top:2px solid var(--curve);padding:15px 20px 17px;background:var(--shade)}
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:.7rem;font-size:.95rem;font-weight:520}
+.compare output{display:block;font:600 clamp(1.36rem,2.6vw,1.95rem)/1.38 system-ui;color:var(--curve);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.compare div+div output{color:var(--estimate)}
+#meaning{max-width:66ch;font-size:.98rem;margin-top:.45rem}
+.move{font-weight:625;margin:17px 0 0}
+#change{font-size:1.05rem;margin-left:.35rem;color:var(--curve)}
+.steps{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;margin-top:.3rem}
+.steps button{font-size:1.25rem;padding:0}
+.steps input{display:block;width:100%;margin:0}
+.legend{gap:.35rem 1.3rem;font-size:.88rem;color:var(--muted);margin-top:16px}
+.legend span:before{content:"";display:inline-block;width:1.6rem;border-top:3px solid var(--curve);vertical-align:middle;margin-right:.35rem}
+.legend span+span:before{border-top:2.5px dashed var(--estimate)}
 svg{width:100%;height:260px;display:block;overflow:visible}
-svg text{font:13px system-ui,sans-serif;fill:var(--muted)}
-figcaption{color:var(--muted);font-size:.9rem;line-height:1.45;margin:4px 0}
-.move{display:flex;align-items:center;justify-content:space-between;gap:12px;font-weight:650;margin-top:12px}
-#change{color:var(--curve);font-size:1.1rem}
-input{display:block;width:100%;margin:0}
-.summary{background:var(--tint);padding:16px 20px;margin-top:4px;border-left:4px solid var(--curve)}
-.compare{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:.9rem;font-weight:550}
-.compare output{display:block;font-size:clamp(1.23rem,2.5vw,1.8rem);color:var(--curve);font-weight:600}
-.compare div+div output{color:var(--guess)}
-.summary p{font-size:.96rem;margin:8px 0 0}
+svg text{font:13px system-ui,sans-serif;fill:var(--muted);font-variant-numeric:tabular-nums}
+figcaption,.definition,footer{color:var(--muted);font-size:.91rem}
+figcaption{margin-top:.25rem}
 aside{border-top:2px solid var(--ink);padding-top:14px}
-.inputs{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
-.inputs label,.small,footer{font-size:.88rem;color:var(--muted)}
-.inputs label{font-weight:550;min-width:0}
-.inputs label:last-child{grid-column:span 2}
-select{font-weight:450;font-size:1rem;display:block;width:100%;padding:8px;margin-top:3px;color:var(--ink)}
-dl{display:grid;grid-template-columns:1fr auto;gap:4px;margin:14px 0 8px;border-top:1px solid var(--line);padding-top:10px;font-size:.92rem}
-dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;font-weight:550}
-details,footer{border-top:1px solid var(--line);margin-top:20px;padding-top:15px}
-summary{font-weight:650;cursor:pointer;padding:3px 0}
-details p{max-width:78ch}
-@media(max-width:800px){.layout{grid-template-columns:1fr;gap:22px}.inputs{grid-template-columns:repeat(4,1fr)}.inputs label:last-child{grid-column:span 4}svg{height:235px}}
-@media(max-width:540px){main{padding-top:16px}header{font-size:.73rem}h1{margin-top:18px}.intro{font-size:1rem}.inputs{grid-template-columns:1fr 1fr}.inputs label:last-child{grid-column:span 2}.summary{padding:12px}.legend{font-size:.82rem}.presets{margin:14px 0}button{padding:6px 9px;font-size:.86rem}svg{height:210px}.move{flex-wrap:wrap;gap:2px 8px}.compare{font-size:.83rem}}
-@media print{.presets,input{display:none}main{padding:0}figure,aside{break-inside:avoid}}
+.inputs{display:grid;grid-template-columns:1fr 1fr;gap:.8rem;margin:16px 0}
+.inputs label{font-weight:560;min-width:0;color:var(--muted);font-size:.9rem}
+.inputs label:last-child{grid-column:1/-1}
+select{font-weight:450;font-size:1rem;display:block;width:100%;padding:.52rem .44rem;margin-top:.2rem;color:var(--ink)}
+dl{display:grid;grid-template-columns:1fr auto;column-gap:.75rem;row-gap:.3rem;border-top:1px solid var(--line);padding:13px 0 10px;font-size:.94rem}
+dd{text-align:right;font-weight:550}
+details,footer{border-top:1px solid var(--line);margin-top:22px;padding-top:10px}
+summary{font-weight:620;padding:.55rem 0}
+details p{max-width:74ch;margin:.55rem 0}
+footer{display:flex;flex-wrap:wrap;gap:.4rem 1.2rem;padding-top:14px}
+@media(max-width:830px){.layout{grid-template-columns:1fr;gap:24px}.inputs{grid-template-columns:repeat(4,minmax(0,1fr))}.heading{margin-top:18px}.inputs label:last-child{grid-column:span 2}svg{height:245px}}
+@media(max-width:595px){main{padding-top:13px}nav{font-size:.84rem;padding-bottom:11px}.heading{margin:16px 0 12px;gap:.72rem}h1{font-size:clamp(1.77rem,7.25vw,2.4rem)}.switches{gap:.32rem}.switches button{font-size:.86rem;padding:.42rem .58rem}.summary{padding:12px}.compare{font-size:.86rem;gap:6px}.compare output{font-size:clamp(1.16rem,5.6vw,1.5rem)}#meaning{font-size:.92rem}.move{margin-top:12px}.legend{font-size:.82rem;gap:.28rem .92rem;margin-top:11px}.legend span:before{width:1.16rem}svg{height:212px}.inputs{grid-template-columns:1fr 1fr;gap:.67rem}.inputs label:last-child{grid-column:1/-1}}
+@media(max-width:355px){.switches button{padding:.4rem .46rem}.compare output{font-size:1.08rem}.legend{gap:.22rem .6rem;font-size:.8rem}}
+@media(max-width:305px){.compare,.inputs{grid-template-columns:1fr}.inputs label:last-child{grid-column:1/-1}.compare output{font-size:1.35rem}}
+@media print{body{background:white}nav,.steps,.switches,footer{display:none}main{padding:0}.layout{display:block}figure,aside{break-inside:avoid}aside{margin-top:1.5rem}svg{height:230px}select{appearance:none}}
 </style>
 </head>
 <body>
 <main>
-<header><span>quant-pricer-cpp</span><span>Zero volatility · European options</span></header>
-<h1>When delta misses the turn</h1>
-<p class="intro">Delta follows the local slope of the price curve. Move spot across the exercise boundary and see how a straight-line estimate compares with repricing the option.</p>
-<noscript>Enable JavaScript to calculate the examples. For a one-year call at spot 98, strike 100, rate 5% and yield 1%, a drop to 95 costs 1.901941. Delta estimates a loss of 2.970150.</noscript>
-<div class="presets" role="group" aria-label="Examples">
-  <button type="button" data-example="0">Original call</button>
-  <button type="button" data-example="1">Reverse the carry</button>
-  <button type="button" data-example="2">Exact tie</button>
+<nav aria-label="Documentation">
+  <a href="https://mateobodon.github.io/quant-pricer-cpp/">quant-pricer-cpp</a>
+  <a href="https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/product/DETERMINISTIC_GREEKS.md#derive-the-sensitivities">Derivation</a>
+</nav>
+<div class="heading">
+  <h1>Delta and full repricing</h1>
+  <div class="switches" role="group" aria-label="Example positions">
+    <button type="button" data-example="0">Call</button>
+    <button type="button" data-example="1">Put</button>
+    <button type="button" data-example="2">At the boundary</button>
+  </div>
 </div>
-<div class="layout">
+<noscript><style>.switches{display:none}</style><p>For a European call at zero volatility, take spot 98, strike 100, one year to expiry, a 5% rate and a 1% yield. A drop to 95 costs the full option price of 1.901941. Delta predicts a loss of 2.970150. Enable JavaScript to change the contract.</p></noscript>
+<p id="recovery" role="status" hidden></p>
+<div class="layout" hidden id="workspace">
 <figure>
-  <div class="legend"><span>Price per option</span><span>Delta estimate</span></div>
-  <svg id="chart" role="img" aria-label="Price and local approximation against spot"></svg>
-  <figcaption id="caption"></figcaption>
-  <label class="move" for="move">Move spot <output id="change" for="move"></output></label>
-  <input type="range" id="move" min="-10" max="10" value="-3" step="1">
-  <section class="summary" aria-label="Position profit or loss" aria-live="polite" aria-atomic="true">
+  <p id="contract" class="definition" style="margin-bottom:11px"></p>
+  <section class="summary" aria-label="Change in position value" aria-live="polite" aria-atomic="true">
     <div class="compare">
-      <div>Repriced P&amp;L<output id="exact"></output></div>
-      <div>Delta P&amp;L<output id="estimate"></output></div>
+      <div>Repriced P&amp;L<output id="exact" aria-label="Repriced profit or loss"></output></div>
+      <div>Delta P&amp;L<output id="estimate" aria-label="Profit or loss estimated by delta"></output></div>
     </div>
     <p id="meaning"></p>
   </section>
+  <div class="move">
+    <label for="move">Spot price</label><output id="change" for="move"></output>
+  </div>
+  <div class="steps">
+    <button type="button" id="lower" aria-label="Lower the new spot by one">−</button>
+    <input type="range" id="move" min="-10" max="10" value="-3" step="1">
+    <button type="button" id="higher" aria-label="Raise the new spot by one">+</button>
+  </div>
+  <div class="legend"><span>Price per option</span><span>Delta estimate</span></div>
+  <svg id="chart" role="img" aria-label="European option price at zero volatility"></svg>
+  <figcaption id="caption"></figcaption>
 </figure>
-<aside>
-  <h2>Starting position</h2>
-  <p class="small">Strike 100. Try any of the 480 input rows from the regression test.</p>
+<aside aria-labelledby="position-title">
+  <h2 id="position-title">Starting position</h2>
+
   <div class="inputs">
     <label>Option<select id="kind"><option value="1">Call</option><option value="-1">Put</option></select></label>
-    <label>Quantity<select id="quantity"><option value="1">1</option><option value="-2.5">−2.5</option></select></label>
+    <label>Quantity<select id="quantity"><option value="1">1 long</option><option value="-2.5">2.5 short</option></select></label>
     <label>Spot<select id="spot"><option>80</option><option selected>98</option><option>100</option><option>102</option><option>120</option></select></label>
     <label>Time left<select id="time"><option value="0">1 day</option><option value="1">6 months</option><option value="2" selected>1 year</option><option value="3">5 years</option></select></label>
-    <label>Rate and dividend yield<select id="carry">
+    <label>Interest rate and dividend yield<select id="carry">
       <option value="0">−3% rate · 1% yield</option>
       <option value="1">2% rate · 2% yield</option>
       <option value="2" selected>5% rate · 1% yield</option>
@@ -107,16 +135,20 @@ details p{max-width:78ch}
     <dt>Calendar theta</dt><dd id="theta"></dd>
     <dt>Rho</dt><dd id="rho"></dd>
   </dl>
-  <div class="small">Greeks include quantity. Theta is per year. Vega and rho are per unit change in volatility and rate.</div>
+  <p class="definition">Greeks include quantity. Theta is per year. Vega and rho use a unit change in annual volatility and rate.</p>
 </aside>
 </div>
 <details>
-  <summary>How the calculation works</summary>
-  <p>The forward equals spot times exp((rate − yield) × years). With no volatility the call pays any excess of the forward over 100. The put pays the opposite shortfall. Discount the payoff by exp(−rate × years) to get today’s price. The vertical guide marks the spot where the forward equals 100.</p>
-  <p>Change spot and hold all other inputs fixed. Repriced P&amp;L equals the change in option price times quantity. Delta P&amp;L equals the original position delta times the spot move. Only the starting positions come from the test grid. The spot moves illustrate the difference between the two calculations.</p>
-  <p>At an exact tie, the corrected API uses midpoint slopes for delta, theta and rho. Vega takes its right derivative. Gamma has no finite value there, so the API returns zero. This convention is for positive time remaining.</p>
+  <summary>Price, delta and the exercise boundary</summary>
+  <p>With zero volatility the terminal stock price equals the forward in this model. Multiply spot by exp((rate − yield) × years). A call pays the excess over the strike, if any. A put pays the shortfall. Discount that payoff by exp(−rate × years) to find today's price.</p>
+  <p>The exercise boundary is the starting spot that makes the forward equal to the strike. On either side the price is a straight line. The dashed line continues the slope at the starting spot. The chart shows prices per option. The changes above it include the signed quantity.</p>
+  <p>At the boundary delta, calendar theta and rho use the midpoint of their one-sided slopes. Vega uses the right derivative. Gamma has no finite value there, so the library reports zero by convention.</p>
+  <p>This page evaluates the formulas in JavaScript. The starting positions match the C++ library's zero-volatility checks. The rate and yield compound continuously. One day is 1/365 of a year.</p>
 </details>
-<footer>This calculator evaluates the formulas in JavaScript. The C++ correction followed the v0.4.0 release. <a href="https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/product/DETERMINISTIC_GREEKS.md">Derivation and library tests</a></footer>
+<footer>
+  <a href="https://github.com/MateoBodon/quant-pricer-cpp/blob/main/tests/test_zero_volatility_fast.py">Cash-flow check</a>
+  <a href="https://github.com/MateoBodon/quant-pricer-cpp#run-the-corrected-source">Build and run the library</a>
+</footer>
 </main>
 <script>
 'use strict';
@@ -144,70 +176,165 @@ function position(kind, quantity, spot, time, carry, move) {
           metrics:{forward,price,value,delta,gamma:0,vega,theta,rho}};
 }
 function draw({spot,move,boundary,priceAt,slope,metrics}) {
-  const svg = byId('chart'), W = svg.clientWidth, H = svg.clientHeight;
-  const end = spot+move, target = priceAt(end), tangent = metrics.price+slope*move;
-  const a = Math.min(spot,end,boundary), b = Math.max(spot,end,boundary);
-  const pad = Math.max(2.5,(b-a)*.18), lo = Math.floor(a-pad), hi = Math.ceil(b+pad);
-  const x = s => 38+(s-lo)/(hi-lo)*(W-60);
-  const ymin = Math.floor(Math.min(tangent,0)), ymax = Math.ceil(Math.max(priceAt(lo),priceAt(hi),tangent));
-  const y = v => H-32-(v-ymin)/(ymax-ymin)*(H-68);
+  const svg = byId('chart');
+  const W = svg.clientWidth, H = svg.clientHeight;
+  const end = spot + move, target = priceAt(end);
+  const lineAt = s => metrics.price + slope * (s - spot);
+  const lo = spot - 10, hi = spot + 10;
+  // Moving the slider never changes the scale for the selected contract.
+  const left = 36, right = W - 20, top = 37, bottom = H - 32;
+  const x = s => left + (s - lo) * (right - left) / (hi - lo);
+  const low = Math.min(0, Math.floor(lineAt(lo)), Math.floor(lineAt(hi)));
+  const high = Math.max(1, Math.ceil(priceAt(lo)), Math.ceil(priceAt(hi)));
+  const y = value => bottom - (value - low) * (bottom - top) / (high - low);
+  const ink = '#163536', curve = '#006b5a', guess = '#a33f14';
+  const context = '#75928d';
   const parts = [];
   function add(tag, attrs, text) {
     const node = document.createElementNS('http://www.w3.org/2000/svg',tag);
     for (const [key,val] of Object.entries(attrs)) node.setAttribute(key,val);
-    if (text!==undefined) node.textContent=text;
+    if (text !== undefined) node.textContent=text;
     parts.push(node);
   }
-  const label = (x,y,text,anchor='middle') => add('text',{x,y,'text-anchor':anchor},text);
-  const line = (x1,y1,x2,y2,stroke,width=1,dash='none') => add('line',{x1,y1,x2,y2,stroke,'stroke-width':width,'stroke-dasharray':dash});
-  const ink='#162f32', curve='#00685d', guess='#ad4219', muted='#5e7775';
-  for (const v of [0,Math.ceil(ymax/2),ymax].filter((v,i,t)=>t.indexOf(v)===i)) {
-    if (v>0 && v!==ymax && y(v)-y(ymax)<22) continue;
-    line(38,y(v),W-22,y(v),v===0?muted:'#d3dcd8');
-    label(30,y(v)+4,v,'end');
+  const label = (x,y,t,anchor='middle') => add('text',{x,y,'text-anchor':anchor},t);
+  const line = (x1,y1,x2,y2,stroke,width=1,dash='none') =>
+    add('line',{x1,y1,x2,y2,stroke,'stroke-width':width,'stroke-dasharray':dash});
+  const dot = (s,v,r,fill,stroke) => add('circle',{
+    cx:x(s),cy:y(v),r,fill,stroke,'stroke-width':2
+  });
+  for (const v of new Set([0,low,high,Math.round(high / 2)])) {
+    if (v !== 0 && Math.abs(y(v) - y(0)) < 19) continue;
+    if (v < high && v > 0 && y(v) - y(high) < 21) continue;
+    line(left,y(v),right,y(v),v === 0 ? context : '#d9e4e0');
+    label(left-8,y(v)+4,fmt(v,0),'end');
   }
-  if (y(ymin)-y(0)>19) label(30,y(ymin)+4,fmt(ymin,0),'end');
-  line(x(boundary),26,x(boundary),H-32,muted,1.5,'4 4');
-  label(Math.max(73,Math.min(W-73,x(boundary))),17,'Boundary '+fmt(boundary,3));
-  label(38,H-6,lo); label(W-22,H-6,hi); label((W+16)/2,H-6,'Spot');
-  add('polyline',{points:[lo,boundary,hi].map(s=>x(s)+','+y(priceAt(s))).join(' '),
-       fill:'none',stroke:curve,'stroke-width':4,'stroke-linejoin':'round'});
-  line(x(spot),y(metrics.price),x(end),y(tangent),guess,2.5,'6 4');
-  if (Math.abs(y(tangent)-y(target))>1) {
-    line(x(end),y(tangent),x(end),y(target),guess,1.5,'2 3');
-    add('circle',{cx:x(end),cy:y(tangent),r:4,fill:guess});
+  const inside = boundary >= lo && boundary <= hi;
+  const bx = x(Math.max(lo, Math.min(hi, boundary)));
+  if (inside) line(bx,26,bx,bottom,context,1.5,'3 4');
+  const direction = inside ? '' : (boundary < lo ? '← ' : '→ ');
+  label(Math.max(81, Math.min(W-81, bx)),17,direction+'Boundary '+fmt(boundary,3));
+  label(left,H-6,lo);
+  label(x(spot),H-6,'Spot '+spot);
+  label(right,H-6,hi);
+
+  const knots = inside ? [lo,boundary,hi] : [lo,hi];
+  add('polyline',{points:knots.map(s=>x(s)+','+y(priceAt(s))).join(' '),
+    fill:'none',stroke:curve,'stroke-width':4.5,'stroke-linejoin':'round'});
+  line(left,y(lineAt(lo)),right,y(lineAt(hi)),guess,2.4,'6 4');
+  if (move) line(x(end),top,x(end),bottom,ink,1,'2 3');
+  dot(spot,metrics.price,5,'white',ink);
+  if (move) {
+    if (Math.abs(y(lineAt(end))-y(target)) > 1) {
+      line(x(end),y(lineAt(end)),x(end),y(target),guess,2);
+      dot(end,lineAt(end),4.8,guess,'white');
+    }
+    dot(end,target,5.5,curve,'white');
   }
-  add('circle',{cx:x(spot),cy:y(metrics.price),r:5,fill:'white',stroke:ink,'stroke-width':2.5});
-  if (move) add('circle',{cx:x(end),cy:y(target),r:5.5,fill:curve,stroke:'white','stroke-width':1.5});
   svg.replaceChildren(...parts);
-  const caption = 'At spot '+spot+', price is '+fmt(metrics.price,4)+'. At '+end+', it is '+fmt(target,4)+'.';
-  put('caption',caption);
-  svg.setAttribute('aria-label','Price per option against spot. Exercise boundary '+fmt(boundary,3)+'. '+caption+' Delta implies '+fmt(tangent,4)+'.');
+  const caption = move ?
+    'At spot '+spot+', the option is worth '+(metrics.price ? fmt(metrics.price,4) : 'zero')+
+      '. At '+end+', it is worth '+(target ? fmt(target,4) : 'zero')+'.' :
+    'The option is worth '+fmt(metrics.price,4)+' at spot '+spot+'.';
+  put('caption', caption);
+  svg.setAttribute('aria-label', 'Price per option against spot. Exercise boundary '+
+    fmt(boundary,3)+'. '+caption+' Delta implies a price of '+fmt(lineAt(end),4)+'.');
 }
+
+// The hosted page adds a commit link. Keep it with the other references.
+const revision = document.querySelector('body > div:first-child > a[href*="/quant-pricer-cpp/commit/"]');
+if (revision) {
+  const banner = revision.parentElement;
+  revision.removeAttribute('style');
+  revision.prepend('Source ');
+  document.querySelector('footer').append(revision);
+  banner.remove();
+}
+
 const buttons = Array.from(document.querySelectorAll('[data-example]'));
+const read = () => fields.map(key => Number(byId(key).value));
+const set = values => fields.forEach((key,i) => { byId(key).value=values[i]; });
+function explain(p) {
+  const gap = p.exact - p.estimate;
+  if (!p.move) return 'The starting and ending spot prices are the same.';
+  if (Math.abs(gap) < 1e-9) return 'The move stays on one straight section of the price curve. Delta gives the exact change.';
+  const event = p.tie ? 'At the boundary, delta averages the two slopes.' :
+    'Spot crosses the exercise boundary at '+fmt(p.boundary,3)+'.';
+  if (Math.abs(p.exact) < 1e-9) return event+' The option stays worthless. Delta predicts a '+
+    (p.estimate < 0 ? 'loss' : 'gain')+' of '+fmt(Math.abs(p.estimate),4)+'.';
+  const change = p.exact < 0 ? 'loss' : 'gain';
+  if (p.estimate === 0) return event+' The starting delta is zero, so it misses the entire '+change+'.';
+  return event+' Delta '+(Math.abs(p.estimate)>Math.abs(p.exact)?'overstates':'understates')+
+    ' the '+change+' by '+fmt(Math.abs(gap),4)+'.';
+}
 function render() {
-  const inputs = fields.map(id=>Number(byId(id).value));
-  const p = position(...inputs);
-  buttons.forEach((btn,i)=>btn.setAttribute('aria-pressed',String(inputs.every((v,j)=>examples[i][j]===v))));
+  const inputs = read(), p = position(...inputs);
+  buttons.forEach((btn,i) => btn.setAttribute('aria-pressed',String(
+    inputs.every((v,j) => examples[i][j] === v))));
   for (const [key,val] of Object.entries(p.metrics)) put(key,fmt(val));
   if (p.tie) put('gamma','0 (convention)');
   put('change',p.spot+' → '+(p.spot+p.move));
   byId('move').setAttribute('aria-valuetext','From '+p.spot+' to '+(p.spot+p.move));
-  put('exact',fmt(p.exact)); put('estimate',fmt(p.estimate));
-  const gap = p.exact-p.estimate;
-  const cause = p.tie ? 'At the bend, delta uses the midpoint of two slopes.' : 'Spot crossed the exercise boundary.';
-  put('meaning',p.move===0 ? 'Spot is unchanged. Move the slider to reprice the position.' :
-    Math.abs(gap)<1e-9 ? 'The two estimates agree. The move stays on one straight part of the curve.' :
-    cause+' Delta '+(gap>0?'understates':'overstates')+' P&L by '+fmt(Math.abs(gap))+'.');
+  byId('lower').disabled = p.move === -10;
+  byId('higher').disabled = p.move === 10;
+  put('exact',fmt(p.exact));
+  put('estimate',fmt(p.estimate));
+  put('meaning',explain(p));
+  const [r,q] = rates[inputs[4]];
+  const holding = inputs[1] < 0 ? 'Short 2.5 ' : 'Long 1 ';
+  const kind = inputs[0] === 1 ? 'call' : 'put';
+  const term = byId('time').selectedOptions[0].textContent;
+  const pct = v => fmt(v*100,0)+'%';
+  put('contract',holding+'European '+kind+(inputs[1] < 0 ? 's' : '')+' · Strike 100 · '+term+
+    ' · Zero volatility · '+pct(r)+' rate · '+pct(q)+' yield');
   draw(p);
 }
-buttons.forEach((btn,i)=>btn.addEventListener('click',()=>{
-  fields.forEach((id,j)=>{ byId(id).value=examples[i][j]; });
+
+// Keep a scenario in the address bar without adding a history entry for every tick.
+function change() {
+  byId('recovery').hidden = true;
   render();
+  if (location.protocol === 'file:') return;
+  const values = read();
+  const params = new URLSearchParams(fields.map((k,i) => [k,values[i]]));
+  // The Pages build adds a base URL for the project. A fragment by itself
+  // would send a shared link to the documentation home page.
+  const target = new URL(location.href);
+  target.hash = params.toString();
+  try { history.replaceState(null,'',target); }
+  catch { /* The calculator still works in an embedded or restricted browser. */ }
+}
+function restore() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const keys = [...params.keys()];
+  const valid = keys.length === fields.length && fields.every(key => {
+    const raw = params.get(key);
+    if (raw === null || raw.trim() === '') return false;
+    if (key==='move') return /^(?:-?[1-9]|-?10|0)$/.test(raw);
+    return [...byId(key).options].some(opt=>opt.value===raw);
+  });
+  const invalid = Boolean(location.hash) && !valid;
+  byId('recovery').hidden = !invalid;
+  if (invalid) put('recovery','This link has an unknown setting. The original call is shown.');
+  set(valid ? fields.map(key=>params.get(key)) : examples[0]);
+  render();
+}
+buttons.forEach((btn,i)=>btn.addEventListener('click',()=>{
+  set(examples[i]);
+  change();
 }));
-fields.forEach(id=>byId(id).addEventListener('input',render));
-window.addEventListener('resize',render);
-render();
+fields.forEach(id=>byId(id).addEventListener('input',change));
+for (const [key,amount] of [['lower',-1],['higher',1]]) {
+  byId(key).addEventListener('click',()=>{
+    const move = byId('move');
+    move.value = Number(move.value) + amount;
+    change();
+    if (byId(key).disabled) move.focus({preventScroll:true});
+  });
+}
+window.addEventListener('resize',()=>draw(position(...read())));
+window.addEventListener('hashchange',restore);
+byId('workspace').hidden = false;
+restore();
 </script>
 </body>
 </html>

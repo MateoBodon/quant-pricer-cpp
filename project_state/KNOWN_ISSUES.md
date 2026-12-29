@@ -19,6 +19,64 @@ commands:
 
 # Known Issues
 
+## Barrier Monte Carlo on earlier builds
+
+At [998539ea](https://github.com/MateoBodon/quant-pricer-cpp/blob/998539ea0b285ec104190634fac7ee3f84210f00/src/mc_barrier.cpp#L189-L203),
+the stock control changed the expected payoff of a knock-out.
+With spot equal to strike and zero rates, dividends and rebate,
+it turned the call into a put on surviving paths. The simulation
+returned 0.0111 against an analytic call price of 4.0988.
+
+The corrected solver ignores the flag for every barrier. On earlier
+builds set `control_variate` to false in C++ and Python and omit `--cv`
+in the barrier CLI. Recompute affected results. The [example and
+regression check](../docs/Validation.md#knock-out-calls-and-the-stock-control)
+explain why a narrow sampling interval cannot establish accuracy.
+The [historical benchmark](../benchmarks/bench_mc.cpp) requested the
+control. Its barrier precision figures refer to the old calculation.
+
+## Scheduled barrier inputs
+
+Earlier builds ignored schedules on knock-ins active at inception
+and used the scalar rate for knock-out rebates. Recompute affected
+prices from the corrected source. The [schedule example](../docs/Validation.md#scheduled-rates-and-barrier-rebates)
+uses the same step convention as the path generator. The approximation
+can miss changes within a step. Rebate settlement at the end of a
+crossing step can also differ from immediate payment.
+
+## Unresolved numerical issues
+
+- **Heston calibration.** The [standalone script](../scripts/calibrate_heston.py)
+  can produce a negative call price. Its optimizer can report success
+  for parameters outside the stated bounds. See the
+  [single-contract check](../data/README.md). The C++ analytic engine
+  uses a separate characteristic function.
+- **Asian options.** [Both averaging settings](../src/asian.cpp) use
+  the arithmetic mean. Floating strike uses the positive part of
+  initial spot minus that mean. The geometric control uses a price
+  inconsistent with the observation dates. With one observation,
+  spot and strike 100, rate and yield zero, volatility 20% and one
+  year left, the controlled call returned 4.59637 with near-zero
+  standard error. The payoff equals a European call worth 7.96557.
+  Use a fixed strike, arithmetic averaging and `use_geometric_cv = false`
+  (`--no_cv` in the CLI).
+- **Lookbacks.** The [simulation](../src/lookback.cpp) observes extrema
+  at grid dates, including inception. Brownian bridge ordering does
+  not recover extrema between dates. The second path in an antithetic
+  pair draws new shocks, so the flag does not produce opposite paths.
+- **Risk backtests.** The [exception test](../src/risk.cpp) interprets
+  `alpha` as the exception probability. The VaR functions interpret it
+  as confidence. With 95% confidence and five exceptions in 100 trials,
+  the frequency likelihood ratio statistic should be zero. The
+  [existing test](../tests/test_risk.cpp) checks the tail conversion
+  using the statistic the function returned, about 530.
+  The independence likelihood also overcounts transitions. For
+  `0010110101` the statistic was −2.479 against 2.863 from the four
+  observed transition counts. Do not use those statistics or p-values
+  to assess coverage.
+
+## Earlier findings
+
 - **Historical intervals.** The old Monte Carlo Greeks chart doubled
   each arm of the interval. Use the [CSV](../docs/artifacts/mc_greeks_ci.csv)
   for the recorded bounds. The CLI field `gamma_pathwise` represents a

@@ -1,5 +1,22 @@
 # Progress Log
 
+## 2026-12-29
+
+[Ticket 103](docs/tickets/ticket-103_pricing-guide.md) removed a stock
+adjustment from barrier Monte Carlo. Applied only to surviving paths,
+it could turn a call payoff into a put. The [pricing guide](docs/Validation.md)
+reproduces the error and gives a check with an exact answer on every path.
+The same review found that two barrier calculations ignored schedules.
+Initial knock-ins and knock-out rebates now use the same midpoint
+convention as the simulated paths.
+
+The [portfolio example](docs/product/DERIVATIVES_SYSTEM_HUB.md) now
+traces a change in book value to each option. The [interactive chart](https://mateobodon.github.io/quant-pricer-cpp/docs/images/zero-volatility.html)
+compares delta with full repricing across an exercise boundary.
+The [checks](docs/agent_runs/20261229_101154_ticket-103_pricing-guide/TESTS.md)
+cover those examples and identify separate [numerical limits](project_state/KNOWN_ISSUES.md).
+The old benchmark files remain unchanged.
+
 ## 2026-12-28
 
 [Ticket 102](docs/tickets/ticket-102_exercise-tables.md) puts the exercise

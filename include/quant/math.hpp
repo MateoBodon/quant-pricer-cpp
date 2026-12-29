@@ -1,4 +1,4 @@
-/// Common mathematical utilities shared across engines
+/// Quantiles for normal draws and confidence intervals.
 #pragma once
 
 #include <cmath>
@@ -10,8 +10,8 @@ namespace quant::math {
 /// 95% two-sided normal quantile used for confidence intervals
 inline constexpr double kZ95 = 1.95996398454005423552;
 
-/// Inverse standard normal CDF (Acklam/Moro style, high accuracy)
-/// p in (0,1). Returns +/- infinity at the bounds.
+/// Approximate the standard normal quantile using Peter J. Acklam's coefficients.
+/// Values of p at or below zero return negative infinity. Values at or above one return positive infinity.
 inline double inverse_normal_cdf(double p) {
     if (p <= 0.0)
         return -INFINITY;

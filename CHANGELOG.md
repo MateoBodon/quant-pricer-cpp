@@ -11,6 +11,21 @@
 
 ## Unreleased
 
+- Barrier Monte Carlo uses scheduled rates, yields and volatilities
+  for an initial knock-in and scheduled rates through the payment
+  step for a knock-out rebate. Earlier builds used scalar inputs in
+  those cases. Reprice affected contracts.
+
+- Barrier Monte Carlo now ignores `control_variate`. The barrier CLI
+  warns when given `--cv`. Reprice earlier knock-outs that used the
+  control. Vanilla Monte Carlo still honors the flag.
+- The [portfolio guide](docs/product/DERIVATIVES_SYSTEM_HUB.md) shows
+  the contribution of each position to a stress loss. The risk API
+  returns a unit price, a signed position value and **five** Greeks.
+  The original v0.4.0 entry miscounted the Greeks.
+- The Python quickstart uses fixed Heston parameters and no longer
+  starts the standalone calibration or writes reports automatically.
+  That script can return [invalid prices](data/README.md).
 - American options now handle expiry and zero volatility directly.
   A binomial model rejects invalid risk-neutral probabilities.
 - Least-squares Monte Carlo fits and values a stopping rule on separate

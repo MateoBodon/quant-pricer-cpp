@@ -601,9 +601,8 @@ int main(int argc, char** argv) {
                     } else if (flag == "--ci") {
                         show_ci = true;
                     } else if (flag == "--cv") {
-                        p.control_variate = true;
-                        std::cerr
-                            << "warning: barrier MC control variate is experimental and may introduce bias\n";
+                        std::cerr << "warning: barrier MC ignores --cv because the adjustment is biased "
+                                     "on surviving paths\n";
                     } else if (flag.rfind("--sampler=", 0) == 0) {
                         p.qmc = parse_qmc_sampler(flag.substr(10));
                     } else if (flag.rfind("--bridge=", 0) == 0) {

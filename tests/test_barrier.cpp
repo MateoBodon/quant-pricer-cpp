@@ -88,3 +88,97 @@ TEST(Barrier, PdeGreeksProduceFiniteValues) {
     EXPECT_TRUE(std::isfinite(res.delta));
     EXPECT_TRUE(std::isfinite(res.gamma));
 }
+
+TEST(Barrier, KnockOutBeyondStrikeCannotPay) {
+    // An up-and-out call must hit 110 to finish above 115. A down-and-out
+    // put must hit 90 to finish below 85. Both are worthless on every path.
+    mc::McParams p{.spot = 100.0,
+                   .strike = 115.0,
+                   .rate = 0.03,
+                   .dividend = 0.01,
+                   .vol = 0.20,
+                   .time = 1.0,
+                   .num_paths = 2048,
+                   .seed = 17,
+                   .num_steps = 4};
+    const auto call =
+        mc::price_barrier_option(p, p.strike, OptionType::Call, {BarrierType::UpOut, 110.0, 0.0});
+    p.strike = 85.0;
+    const auto put =
+        mc::price_barrier_option(p, p.strike, OptionType::Put, {BarrierType::DownOut, 90.0, 0.0});
+    EXPECT_EQ(call.estimate.value, 0.0);
+    EXPECT_EQ(put.estimate.value, 0.0);
+    EXPECT_EQ(call.estimate.std_error, 0.0);
+    EXPECT_EQ(put.estimate.std_error, 0.0);
+}
+
+TEST(Barrier, DefaultKnockOutMatchesUnadjustedPayoff) {
+    // With S0 = K and zero carry, applying K - ST on surviving paths
+    // turns a call into a put. Keep this regression on the public defaults.
+    const BarrierSpec spec{BarrierType::DownOut, 95.0, 0.0};
+    mc::McParams p{.spot = 100.0,
+                   .strike = 100.0,
+                   .rate = 0.0,
+                   .dividend = 0.0,
+                   .vol = 0.20,
+                   .time = 1.0,
+                   .num_paths = 8192,
+                   .seed = 17};
+    const auto simulated = mc::price_barrier_option(p, p.strike, OptionType::Call, spec).estimate;
+    p.control_variate = false;
+    const auto plain = mc::price_barrier_option(p, p.strike, OptionType::Call, spec).estimate;
+    const double analytic = bs::reiner_rubinstein_price(OptionType::Call, spec, p.spot, p.strike, p.rate,
+                                                        p.dividend, p.vol, p.time);
+    EXPECT_EQ(simulated.value, plain.value);
+    EXPECT_EQ(simulated.std_error, plain.std_error);
+    EXPECT_GT(simulated.std_error, 0.0);
+    EXPECT_NEAR(simulated.value, analytic, 5.0 * simulated.std_error);
+}
+
+TEST(Barrier, InitialKnockInUsesSchedules) {
+    // Once triggered, the option is vanilla. The two years have different
+    // rates, yields and volatilities. Average variances, not volatilities.
+    mc::McParams p{.spot = 100.0,
+                   .strike = 100.0,
+                   .rate = 0.0,
+                   .dividend = 0.0,
+                   .vol = 0.0,
+                   .time = 2.0,
+                   .num_paths = 128,
+                   .seed = 17,
+                   .num_steps = 4};
+    p.rate_schedule = PiecewiseConstant{{1.0, 2.0}, {0.02, 0.08}};
+    p.dividend_schedule = PiecewiseConstant{{1.0, 2.0}, {0.01, 0.03}};
+    p.vol_schedule = PiecewiseConstant{{1.0, 2.0}, {0.10, 0.30}};
+    const auto call =
+        mc::price_barrier_option(p, p.strike, OptionType::Call, {BarrierType::UpIn, 100.0, 1.0}).estimate;
+    const auto put =
+        mc::price_barrier_option(p, p.strike, OptionType::Put, {BarrierType::DownIn, 100.0, 1.0}).estimate;
+    EXPECT_NEAR(call.value, bs::call_price(100.0, 100.0, 0.05, 0.02, std::sqrt(0.05), 2.0), 1e-12);
+    EXPECT_NEAR(put.value, bs::put_price(100.0, 100.0, 0.05, 0.02, std::sqrt(0.05), 2.0), 1e-12);
+    EXPECT_EQ(call.std_error, 0.0);
+    EXPECT_EQ(put.std_error, 0.0);
+}
+
+TEST(Barrier, KnockOutRebateDiscountsOnlyThroughCrossingStep) {
+    mc::McParams p{.spot = 100.0,
+                   .strike = 100.0,
+                   .rate = -0.02,
+                   .dividend = 0.0,
+                   .vol = 0.0,
+                   .time = 1.0,
+                   .num_paths = 64,
+                   .seed = 17,
+                   .num_steps = 4};
+    p.rate_schedule = PiecewiseConstant{{0.5, 1.0}, {0.02, 0.08}};
+    // S(t) = 100 exp(integral of r). The first two steps end below
+    // 102. The third ends at 100 exp(0.03), above the barrier.
+    const auto rebate = [&](double level) {
+        return mc::price_barrier_option(p, p.strike, OptionType::Call, {BarrierType::UpOut, level, 3.0})
+            .estimate;
+    };
+    EXPECT_EQ(rebate(100.0).value, 3.0);
+    EXPECT_NEAR(rebate(102.0).value, 3.0 * std::exp(-0.03), 1e-12);
+    EXPECT_EQ(rebate(102.0).std_error, 0.0);
+    EXPECT_NEAR(rebate(104.0).value, 3.0 * std::exp(-0.05), 1e-12);
+}

@@ -1,4 +1,4 @@
-/// Heston model: analytic European call and QE Monte Carlo
+/// Analytic Heston prices and experimental simulation.
 #pragma once
 
 #include <complex>
@@ -8,6 +8,7 @@
 
 namespace quant::heston {
 
+/// Variance process. Both theta and v0 are variances. Sigma is volatility of variance.
 struct Params {
     double kappa; // mean reversion speed
     double theta; // long-run variance
@@ -16,6 +17,7 @@ struct Params {
     double v0;    // initial variance
 };
 
+/// European option terms with continuous annual rates and time in years.
 struct MarketParams {
     double spot;
     double strike;
@@ -24,23 +26,25 @@ struct MarketParams {
     double time;
 };
 
-// Analytic European call via Heston characteristic function and Gauss-Laguerre
+/// European call by Gauss–Laguerre integration of the characteristic function.
 double call_analytic(const MarketParams& mkt, const Params& h);
 
-// Analytic European put from the Heston call and discounted put-call parity
+/// European put from the analytic call and discounted put–call parity.
 double put_analytic(const MarketParams& mkt, const Params& h);
 
 /// Risk-neutral characteristic function φ(u) = E[e^{iu ln S_T}]
 std::complex<double> characteristic_function(double u, const MarketParams& mkt, const Params& h);
 
-/// Black–Scholes implied volatility implied by the Heston analytic call price
+/// Black–Scholes volatility that recovers the analytic Heston call price.
 double implied_vol_call(const MarketParams& mkt, const Params& h);
 
+/// Estimated price and sampling error. Discretization and model bias are excluded.
 struct McResult {
     double price;
     double std_error;
 };
 
+/// Simulation settings. The default QE scheme has a known variance update error.
 struct McParams {
     MarketParams mkt;
     Params h;
@@ -53,7 +57,9 @@ struct McParams {
     Scheme scheme{Scheme::QE};
 };
 
-// Andersen QE Monte Carlo pricing of European call
+/// Experimental simulation of a European call.
+/// The QE variance update can turn positive draws into zero. Use call_analytic
+/// as the reference for a European call.
 McResult call_qe_mc(const McParams& p);
 
 } // namespace quant::heston

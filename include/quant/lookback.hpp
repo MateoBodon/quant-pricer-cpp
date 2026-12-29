@@ -1,4 +1,4 @@
-/// Lookback option Monte Carlo (fixed/floating strike) with optional bridge
+/// Lookback options on a discrete observation grid.
 #pragma once
 
 #include "quant/barrier.hpp"
@@ -8,6 +8,8 @@ namespace quant::lookback {
 
 enum class Type { FixedStrike, FloatingStrike };
 
+/// The grid includes the starting spot. Bridge ordering changes the increments,
+/// without sampling extrema between dates. The paired path uses fresh draws.
 struct McParams {
     double spot;
     double strike; // used for fixed-strike
@@ -31,6 +33,7 @@ struct McStatistic {
     double ci_high;
 };
 
+/// Estimate a fixed or floating strike payoff using the minimum or maximum observed on the grid.
 McStatistic price_mc(const McParams& p);
 
 } // namespace quant::lookback

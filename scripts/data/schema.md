@@ -1,20 +1,41 @@
-# Option Surface Schema
+# Option surface CSV format
 
-The normalization helpers emit CSV files with the following columns. All scripts
-in `scripts/calibrate_*.py` assume this exact schema.
+<a name="option-surface-schema"></a>
 
-| Column      | Type   | Description                                                                          |
-|-------------|--------|--------------------------------------------------------------------------------------|
-| `date`      | string | Trade date in ISO format `YYYY-MM-DD`.                                               |
-| `ttm_years` | float  | Time-to-maturity in **years** (calendar days divided by 365).                        |
-| `strike`    | float  | Option strike.                                                                       |
-| `mid_iv`    | float  | Mid implied volatility (Black-Scholes, decimal units, e.g. `0.213`).                 |
-| `put_call`  | string | Option type: `"put"` or `"call"`.                                                    |
-| `spot`      | float  | Underlying spot level for the trade date.                                            |
-| `r`         | float  | Continuously compounded risk-free short rate for the maturity.                       |
-| `q`         | float  | Continuously compounded dividend yield (or funding) for the maturity.                |
-| `bid`       | float  | Best bid option price (same currency as spot).                                       |
-| `ask`       | float  | Best ask option price.                                                               |
+Use one row per contract. A calibration surface should cover one
+valuation date. Express spot, strike and option prices in the same
+currency and use decimal rates and volatilities.
 
-Additional columns are ignored by downstream scripts, but these ten columns
-must be present to ensure deterministic Heston calibration and validation runs.
+The ten fields appear in this order in the sample.
+
+1. `date` gives the valuation date in YYYY-MM-DD format.
+2. `ttm_years` gives calendar days to expiry divided by 365.
+3. `strike` is the exercise price.
+4. `mid_iv` is annual Black–Scholes implied volatility. Enter 0.23 for 23%.
+5. `put_call` takes the value `call` or `put`.
+6. `spot` is the underlying price on the valuation date.
+7. `r` is the continuously compounded annual interest rate.
+8. `q` is the continuous annual dividend or funding yield.
+9. `bid` is the bid price for the option.
+10. `ask` is its ask price.
+
+## Converting an export
+
+The [CSV adapter](cboe_csv.py) reads a local file and writes a sorted
+CSV and a JSON record of the conversion. Before using its output, check
+the following assumptions against the input.
+
+- The adapter treats an implied volatility above 1 as a percentage and
+  divides it by 100. A decimal volatility above 100% would therefore
+  need separate handling.
+- If the magnitude of any rate in a column exceeds 1, the adapter
+  divides the whole column by 100. Missing rates and yields become zero.
+- A missing spot can take the median spot. The adapter filters out
+  nonpositive bid or ask prices and, by default, maturities shorter
+  than one day. Check for crossed quotes and consistent dates separately.
+
+The [sample and pricing check](../../data/README.md) explain why the
+standalone Heston calibration results are unreliable.
+Its price targets come from `mid_iv`, while the optional `bidask`
+weighting uses the spread. Keep the original input and conversion
+record together in permitted local storage.

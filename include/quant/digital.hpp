@@ -15,7 +15,7 @@ struct Params {
     bool call; // true for call, false for put (pays if S_T > K for call, < K for put)
 };
 
-// Analytic Black–Scholes formulas for digitals
+/// Price a unit cash or asset payment conditional on finishing strictly in the money.
 double price_bs(const Params& p, Type type);
 
 } // namespace quant::digital

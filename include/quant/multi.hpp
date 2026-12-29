@@ -1,4 +1,4 @@
-/// Multi-asset MC pricing: basket and jump-diffusion
+/// Monte Carlo for basket and jump-diffusion calls.
 #pragma once
 
 #include <cstdint>
@@ -6,6 +6,7 @@
 
 namespace quant::multi {
 
+/// Supply one spot, volatility, dividend yield and weight per asset and a row-major correlation matrix.
 struct BasketMcParams {
     std::vector<double> spots;     // S0 per asset
     std::vector<double> vols;      // sigma per asset
@@ -25,8 +26,10 @@ struct McStat {
     double std_error;
 };
 
+/// Price a European call on a weighted basket using correlated normal draws.
 McStat basket_european_call_mc(const BasketMcParams& p);
 
+/// Jump intensity and normal log jump sizes accompany the diffusion inputs.
 struct MertonParams {
     double spot;
     double strike;
@@ -42,6 +45,7 @@ struct MertonParams {
     bool antithetic{true};
 };
 
+/// Price a European call under jump diffusion. Antithetic paths share jumps and reverse the diffusion shock.
 McStat merton_call_mc(const MertonParams& p);
 
 } // namespace quant::multi

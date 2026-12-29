@@ -1,135 +1,141 @@
-# quant-pricer-cpp
+# Option pricing and portfolio risk
 
-A C++20 library for pricing options, measuring sensitivities and
-repricing portfolios under shocks. Python uses the same solvers.
+<a name="quant-pricer-cpp"></a>
 
-## When does the call start to gain value?
+Give `quant-pricer-cpp` a book of European calls and puts and a list
+of shocks. The C++20 library reprices each position and reports how
+much the book gains or loses. The Python interface can also return the
+breakdown by position so you can trace a loss to a particular contract.
 
-A one-year European call has spot 98, strike 100, a 5% interest rate,
-a 1% dividend yield and zero volatility. The v0.4.0 library got the
-price right at **1.901941**. Its delta was zero. Yet raising spot from
-98 to 99 increased the price by **0.990050**.
+[Install from source](https://github.com/MateoBodon/quant-pricer-cpp#run-the-corrected-source) ·
+[Portfolio example](docs/product/DERIVATIVES_SYSTEM_HUB.md) ·
+[Guides and C++ reference](https://mateobodon.github.io/quant-pricer-cpp/)
 
-The price used the forward to decide whether the call would pay out.
-Delta used spot. The forward is `98 × exp(0.05 − 0.01) = 101.999456`,
-above the strike. The call starts gaining value at a spot price of about
-96.08, well before spot reaches 100.
+In the v0.4.0 benchmark, a single call from Python replaced a loop
+over 20,000 positions and 16 shocks. Both methods used the C++ pricing
+functions. The largest difference between their portfolio totals was
+4.4 × 10⁻¹¹ price units.
 
-![The call price rises from a bend near 96.08. At spot 98 its slope is 0.99005.](docs/images/forward-boundary.svg)
+![Median time for all 16 shocks on an Apple M3 Pro. The native batch took 9.96 ms and the Python loop took 278.08 ms.](docs/images/portfolio-risk-v040.svg)
 
-The corrected delta is `exp(−0.01)`. It predicts the change to 99
-exactly because the price is linear over that move. A drop to 95
-crosses the bend. Delta predicts a loss of 2.970150, more than the
-entire option price. Repricing gives a model loss of 1.901941.
+The [benchmark](docs/product/DERIVATIVES_SYSTEM_HUB.md) measured the
+time to compute portfolio totals. Requesting position detail adds
+320,000 values to the output for a book this size.
 
-[Move the spot price](https://mateobodon.com/work/quant-pricer) ·
-[Offline calculator](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/images/zero-volatility.html) ·
-[Derive the Greeks](docs/product/DETERMINISTIC_GREEKS.md)
+<a name="when-does-the-call-start-to-gain-value"></a>
 
-For the offline calculator, choose **Download raw file** on GitHub
-and open the saved HTML in a browser. The calculators use the formulas.
-The Python checks below exercise the compiled library.
+## Delta and full repricing
 
-## When is waiting worth less than exercising?
+A one-year call with strike 100 can have a positive delta even at
+spot 98 and zero volatility. With a 5% interest rate and a 1% dividend
+yield, the stock finishes above the strike in the model. A move from
+98 to 99 adds **0.99005** to the call price. The v0.4.0 release priced
+both spots correctly but reported zero delta at 98.
 
-A put with strike 125 and spot 20 pays **105** today. Suppose the holder
-may also exercise in one year or two, and a dollar grows to 1.25 each
-year. Even if the stock falls to zero, waiting is worth at most
-`125 / 1.25 = 100` today. The decision follows from the payoff bound.
+[Move spot across the exercise boundary](https://mateobodon.github.io/quant-pricer-cpp/docs/images/zero-volatility.html)
+or [derive the corrected delta](docs/product/DETERMINISTIC_GREEKS.md).
+The calculator evaluates the formula in the browser. The checks below
+use the compiled library.
 
-The old least-squares Monte Carlo solver skipped today's decision.
-It also dropped some paths from an earlier fit because they would
-exercise later. The revised solver allows an earlier stop to replace
-a later one. It learns the exercise rule on one set of paths and
-values it on fresh paths.
+<a name="when-is-waiting-worth-less-than-exercising"></a>
 
-[Work through a two-step tree](docs/product/AMERICAN_EXERCISE.md)
-where waiting wins instead. At spot 100, the right to decide again
-next year adds 9 to the better of exercising now and waiting to expiry.
+## Early exercise
+
+For a put, today's payoff can exceed the present value of holding to
+expiry. That still leaves a third choice. The holder can wait for the
+next exercise date and decide then. In the [two-step tree](docs/product/AMERICAN_EXERCISE.md),
+that choice is worth **34**, compared with **25** for immediate exercise
+and **24** for holding to expiry.
 
 ## Run the corrected source
 
 The [v0.4.0 wheels](https://github.com/MateoBodon/quant-pricer-cpp/releases/tag/v0.4.0)
-predate both corrections. The source still reports 0.4.0. Use this
-revision in a fresh directory with Git, CMake, a C++20 compiler and
-Python 3.12 in a POSIX shell.
+predate the corrections to sensitivities, American exercise and barrier
+simulation. The source still reports version 0.4.0. Save the commit printed by
+`git rev-parse HEAD` with your results.
 
-```bash
-git clone --filter=blob:none --no-checkout https://github.com/MateoBodon/quant-pricer-cpp.git
+Start in a fresh directory with Git, CMake, a C++20 compiler and
+Python 3.12. These commands use a POSIX shell and a sparse checkout.
+
+```sh
+git clone --depth=1 --filter=blob:none --sparse https://github.com/MateoBodon/quant-pricer-cpp.git
 cd quant-pricer-cpp
 git sparse-checkout set benchmarks cmake external include python src tests docs/images docs/product
-git checkout --detach 8b55b3e4f27e6aeac5667232a7e6b74dcc1c128b
 git submodule update --init --recursive
+git rev-parse HEAD
 python3.12 -m venv .venv
 . .venv/bin/activate
 python -m pip install .
-python -IB python/examples/check_american_exercise.py
+python -IB python/examples/portfolio_risk.py
+```
+
+The example holds two long call positions and a short put at different
+strikes. When spot falls 10%, volatility rises eight percentage points,
+the rate rises one percentage point and one day passes, the book loses
+**1,186.35** model price units. The short put accounts for **654.37**
+of the loss.
+
+To check the two pricing examples, run these commands in the same shell.
+
+```sh
 python -IB tests/test_zero_volatility_fast.py
+python -IB python/examples/check_american_exercise.py
 ```
 
-Look for **34** and **24** as the two present values in the tree, then
-the decision to take **105** at spot 20. The final command checks
-prices and sensitivities against discounted cash flows. Expect
-`zero volatility: 0 of 480 rows failed`.
-
-To check the hedge directly, run this in the same environment.
-
-```python
-import numpy as np
-import pyquant_pricer as qp
-
-# Call, quantity, spot, strike, rate, yield, volatility, years
-book = np.array([[1, 1, 98, 100, 0.05, 0.01, 0, 1]], dtype=np.float64)
-risk = qp.bs_portfolio_risk(book)
-row = dict(zip(risk["position_columns"], risk["position_metrics"][0]))
-
-# Spot return, volatility shift, rate shift, yield shift, elapsed years
-shocks = np.array([[1 / 98, 0, 0, 0, 0], [-3 / 98, 0, 0, 0, 0]])
-pnl = qp.bs_portfolio_scenarios(book, shocks, detail=False)["portfolio_pnl"]
-print(*(f"{x:.6f}" for x in (row["price"], row["delta"], *pnl)))
-# 1.901941 0.990050 0.990050 -1.901941
-```
+The first command compares sensitivities with discounted cash flows.
+The second checks the put against the tree and shows how the price of
+a call changes as you refine a finite-difference grid.
 
 ### Native tests
 
-```bash
+```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DQUANT_ENABLE_OPENMP=OFF
 cmake --build build --target unit_tests quant_cli -j 1
-build/unit_tests --gtest_filter='BlackScholes*:PortfolioRisk.*:AmericanFast.*'
+build/unit_tests --gtest_filter='BlackScholes*:PortfolioRisk.*:AmericanFast.*:Barrier.*'
 build/quant_cli bs 98 100 0.05 0.01 0 1 call --json
 build/quant_cli bs 99 100 0.05 0.01 0 1 call --json
 ```
 
-The two CLI prices print as 1.90194 and 2.89199. Run `build/quant_cli`
-without arguments for the other engines. To check memory and undefined
-behavior on supported compilers, configure a separate build directory
-with `-DQUANT_ENABLE_SANITIZERS=ON`.
+The two call prices print as 1.90194 and 2.89199.
+The [build guide](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/RUNBOOK.md)
+covers linking from CMake, running the full suite and diagnosing a stale
+installation.
 
 ## Price several Heston contracts
 
-For the [analytic batch functions](https://github.com/MateoBodon/quant-pricer-cpp/blob/8b55b3e4f27e6aeac5667232a7e6b74dcc1c128b/python/examples/quickstart.py),
-pass markets as `(spot, strike, rate, dividend, time)` and model
-parameters as `(kappa, theta, sigma, rho, v0)`. To price several strikes
-with the same model, supply one parameter row. To compare models on a
-single contract, supply one market row. Otherwise, the rows pair up.
+Use `heston_call_metrics_batch` for analytic call prices and
+Black–Scholes implied volatilities. Supply markets as
+`(spot, strike, rate, dividend, time)` and parameters as
+`(kappa, theta, sigma, rho, v0)`. One market row can serve several
+models, or one parameter row can serve several markets. Otherwise
+the function pairs rows in order. For every combination use
+`heston_call_metrics_grid`.
 
-Concurrent calls share a process-wide four-worker budget. Inspect
-`heston_analytic_batch_policy()` before adding parallel workers.
+Pass the market matrix and the parameter matrix as the two arguments.
+The library assigns threads internally. Both functions share a
+process-wide four-worker budget. `heston_analytic_batch_policy()` reports
+the limits.
+The [Python example](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/python/examples/quickstart.py)
+prices three contracts with one model.
 
-## Check the assumptions
+<a name="check-the-assumptions"></a>
 
-- [Portfolio API](docs/product/DERIVATIVES_SYSTEM_HUB.md) covers units,
-  position attribution and aggregate scenario P&L. A specified shock
-  carries no probability.
-- The [numerical results](docs/Results.md) separate the release timings
-  from the source fixes. The Heston quadratic-exponential simulation
-  has a known variance update error. Avoid it as a pricing reference.
-- [Validation](docs/Validation.md) explains why a converged grid price
-  can be 31% too high and what a simulation error measures.
+## Numerical limits
+
+- The Heston quadratic-exponential simulation can set positive variance
+  draws to zero. Use the native analytic method for European prices.
+  The [separate Python calibration script](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/data/README.md)
+  can return a negative call price.
+- On earlier builds, set `control_variate` to false for barrier Monte
+  Carlo. A [knock-out call](docs/Validation.md) could otherwise produce
+  the payoff of a put.
+- See the [numerical results](docs/Results.md) for the release history
+  and [known issues](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/project_state/KNOWN_ISSUES.md)
+  for limits on Asian options and value-at-risk backtests.
 
 [MIT license](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/LICENSE) ·
-[How to cite the source](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/CITATION.cff) ·
+[Citation](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/CITATION.cff) ·
 [Contributing](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/CONTRIBUTING.md)
 
-Codex implemented and tested the sensitivity and exercise fixes and
-prepared these guides.
+Codex implemented and tested the sensitivity, exercise and barrier
+corrections and prepared the guides.

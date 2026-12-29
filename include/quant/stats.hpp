@@ -6,6 +6,7 @@
 
 namespace quant::stats {
 
+/// Accumulate the sample count, mean and sum of squared deviations without retaining the observations.
 struct Welford {
     std::uint64_t count{0};
     double mean{0.0};

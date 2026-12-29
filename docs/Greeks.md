@@ -1,22 +1,91 @@
-# Greeks Implementation Notes
+# Option sensitivities and their units
+
+<a name="greeks-implementation-notes"></a>
+
+A Greek measures the change in today's value as one input moves.
+The sign, size of the input change and time convention matter. For
+example, a vega of 18 means that an increase in annual volatility
+from 20% to 21% adds about 0.18 to the model value.
 
 ## Black–Scholes
-Closed-form Greeks are implemented in `quant::bs` and used both for validation and as control variates:
-- Delta/Theta parity validated to machine precision.
-- Finite-difference spot/vol bumps (tests) guard against regression drifts.
 
-## Monte Carlo Greeks
-- **Delta & Vega**: Pathwise estimators using discounted terminal sensitivities. Antithetic variates reduce variance without biasing derivatives.
-- **Gamma (LRM)**: Likelihood-ratio estimator is retained for completeness; its variance scales with the payoff indicator and is highest near at-the-money strikes.
-- **Gamma (Mixed)**: Combines pathwise delta with the LR score, minus the analytic correction `Δ/S`. Variance is typically 4× lower than pure LRM (see README table). Both estimators share Welford stats (mean/SE/CI).
+The [scalar functions](../include/quant/black_scholes.hpp) return
+sensitivities per option. In the [portfolio API](product/DERIVATIVES_SYSTEM_HUB.md)
+all Greeks include the signed quantity. Use the unit price column when
+comparing a single contract with a scalar result.
 
-## PDE Greeks
-- Δ/Γ computed via three-point central differences on the final slice. Truncation errors are \(\mathcal{O}(\Delta S^2)\) and documented in the README.
-- Optional Θ uses a backward difference (\(\mathcal{O}(\Delta t)\)); useful for validating MC Θ estimators.
+- Delta is the slope with respect to spot. Gamma is the change in
+  that slope per unit of spot.
+- Vega and rho use a full unit of annual volatility or continuously
+  compounded rate. Multiply by 0.01 for one percentage point.
+- Calendar theta is the change per elapsed year at fixed spot. For
+  one day on a 365-day clock, divide by 365. Near expiry, reprice
+  after changing the time because the slope can change rapidly.
 
-## American Greeks
-- PSOR/LSMC are currently focused on price parity; first-derivative Greeks are obtained via bump-and-reprice in validation scripts when needed.
+At zero volatility the price has a bend where the forward equals the
+strike. At that point the API returns a midpoint delta and zero gamma.
+The latter is a convention because there is no finite second derivative.
+See the [one-sided limits](product/DETERMINISTIC_GREEKS.md) and the
+[effect of fractional days on vega](product/FRACTIONAL_VEGA.md).
 
-## Reporting
-- CLI `--json` mode surfaces price statistics and (for MC) the accompanying SE/CI values, enabling external tools to reason about Greek uncertainty.
-- Demo one-pager summarises MC vs BS Greek agreements and compares Γ estimator variance to aid method selection.
+<a name="reporting"></a>
+
+<a name="monte-carlo-greeks"></a>
+
+## Monte Carlo
+
+For a European call with positive time `T`, constant positive volatility
+`σ`, spot `S` and rate `r`, write `Z` for the standard normal draw,
+`X` for the resulting terminal stock and `P` for the discounted payoff.
+The [implementation](../src/mc.cpp) uses different estimators because
+the payoff has a kink at the strike.
+
+**Delta.** Differentiate the terminal stock on each path where the
+option finishes in the money. The discounted derivative `D` is
+`exp(−rT) X / S` on those paths and zero elsewhere.
+
+**Vega.** The likelihood-ratio method changes the weight assigned to
+each payoff. A path contributes
+
+```text
+P × ((Z² − 1) / σ − Z √T)
+```
+
+**Gamma.** Differentiating the zero-or-one exercise indicator as if it
+were smooth would miss the effect of paths crossing the strike. The
+engine reports both a likelihood-ratio estimate and a mixed estimate.
+
+```text
+Likelihood ratio    P × (Z² − 1 − σ √T Z) / (S² σ² T)
+Mixed               D × Z / (S σ √T) − D / S
+```
+
+Python exposes `gamma_lrm` and `gamma_mixed`. The CLI retains the JSON
+key `gamma_pathwise` for the mixed estimate. Compare uncertainty on
+the same contract before choosing an estimator.
+
+**Theta.** Reuse the same normal draw at a shorter maturity. The step
+in years is `max(0.0001, 0.001 T)`. If the maturity is no longer than
+that step the implementation reports zero. For such a short tenor use
+the analytic formula or reprice directly.
+
+Antithetic sampling averages the two estimates in a pair before
+accumulating statistics. With term structures, the Greek engine uses
+effective rates and volatility derived from integrals over the term.
+These sensitivities do not describe bumps to individual curve nodes.
+
+<a name="american-greeks"></a>
+
+<a name="pde-greeks"></a>
+
+## Finite differences
+
+The [European grid solver](../src/pde.cpp) fits a quadratic through
+three neighboring values on the final spot grid. It evaluates the
+price and its first two derivatives at the requested spot. When
+requested, theta uses a difference between the last two time slices.
+Check the stability of each sensitivity as the grid changes.
+
+For an American option, `greeks_psor_bump` reprices around the starting
+spot. Vary both the grid and the relative bump. A small price error can
+dominate a second difference when the bump is very small.

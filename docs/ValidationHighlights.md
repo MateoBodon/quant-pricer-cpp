@@ -1,91 +1,50 @@
-# Validation Highlights (current `scripts/reproduce_all.sh` bundle)
+# Reading the validation archive
 
-This document distills the highest-leverage outputs emitted by `scripts/reproduce_all.sh`.
-Regenerate it after significant algorithmic changes:
+<a name="validation-highlights-current-scriptsreproduce_allsh-bundle"></a>
 
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j
-./scripts/reproduce_all.sh
-```
+The [archived summary](artifacts/metrics_summary.md) describes an earlier
+run. A successful status there means the reporting step produced a
+record. To evaluate the numerical claim, check the comparison and the
+inputs in the linked table.
 
-All raw CSVs/PNGs/PDFs live in `docs/artifacts/`, while `docs/artifacts/manifest.json`
-records the git SHA, compiler, build flags, platform details, every CLI
-command executed by the reproduction script, and the seeds/resolutions used for each
-pricing sweep.
+<a name="artifact-index"></a>
 
-## Highlights at a glance
+<a name="american-option-validation"></a>
 
-- **Deterministic Monte Carlo:** Counter-based RNG (`rng: "counter"`) makes
-  serial and parallel executions bitwise-identical. `tests/test_rng_repro.cpp`
-  enforces this across {1,4,8} threads.
-- **Heston Andersen QE:** `artifacts/heston_qe_convergence.csv` and
-  `heston_qe_convergence.png` compare QE vs Euler against the analytic
-  characteristic-function price across 16–128 time steps.
-- **Greeks with Confidence Bands:** `artifacts/greeks_ci.csv` records Delta,
-  Vega, Gamma (LR + mixed), and Theta (LR) with standard errors and 95 % CIs.
-  The companion PNG visualises the bands and spotlights estimator stability.
-- **Offline-safe artifacts:** The reproduction script never `pip install`s matplotlib.
-  If plotting libraries are absent it still writes every CSV, logging which PNG/
-  PDF outputs were skipped.
+<a name="pde-convergence"></a>
 
-## Vanilla cross-checks
+<a name="vanilla-cross-checks"></a>
 
-- `artifacts/black_scholes.csv` confirms the ATM 100/100 call and put match
-  analytic values to machine precision.
-- `artifacts/monte_carlo.csv` captures the GBM control-variate run (counter RNG,
-  antithetic) together with standard errors and confidence intervals.
+<a name="highlights-at-a-glance"></a>
 
-## Sobol vs PRNG (equal time)
+## Reference prices
 
-`artifacts/qmc_vs_prng_equal_time.csv` shows Sobol + Brownian bridge delivering
-≈1.4× lower RMSE than pseudorandom paths when both spend the same wall-clock
-budget. The manifest’s `qmc_vs_prng_equal_time` section records the time grid,
-per-method RMSE curves, and seeds.
+- [European calls at four strikes](artifacts/tri_engine_agreement.csv)
+  compare simulation and finite differences with Black–Scholes. The
+  table includes sampling errors for the simulation.
+- [Grid refinement](artifacts/pde_order_slope.csv) records price errors
+  as space and time both change. The separate wall-time benchmark
+  contains prices below a known lower bound.
+- [QuantLib prices](artifacts/ql_parity/ql_parity.csv) cover one
+  European call, one barrier call and one American put. The half-year
+  contract uses slightly different maturities in the two implementations.
 
-## PDE convergence
+<a name="greeks-ci-aware"></a>
 
-`artifacts/pde_order_slope.csv` reports Crank–Nicolson + Rannacher error slopes
-(≈−2.0 on recent runs). Δ/Γ remain within ≈2×10⁻⁵ of Black–Scholes once the grid
-exceeds 201×200; 801×400 pushes price errors below 1e-4.
+<a name="heston-qe"></a>
 
-## Barrier validation
+<a name="barrier-validation"></a>
 
-`artifacts/barrier_validation.csv` documents Monte Carlo (no terminal-stock
-control variate) versus Reiner–Rubinstein closed forms. The PNG provides the
-log-scale comparison against the PDE benchmark.
+<a name="sobol-vs-prng-equal-time"></a>
 
-## American option validation
+## Comparisons that need care
 
-`artifacts/american_validation.csv` logs PSOR residuals/iteration counts,
-binomial convergence, and LSMC standard errors. The manifest mirrors the run
-metadata (paths, steps, seed) alongside the per-exercise ITM counts and basis
-condition numbers produced by the new diagnostics—handy for regression testing
-and resume-ready plots.
+The equal-time Sobol table projects dispersion across replications.
+Its `rmse` column omits bias against a reference. The Heston simulation
+has a known variance update error. The old barrier benchmark requested
+a control that changes the payoff on surviving paths.
 
-## Heston QE
-
-`artifacts/heston_qe_convergence.csv` compares Andersen QE and Euler schemes
-for a representative parameter set (80 000 paths, counter RNG). Expect QE to sit
-inside the analytic confidence band as steps increase, while Euler converges
-noticeably slower.
-
-## Greeks (CI aware)
-
-`artifacts/greeks_ci.csv` + `.png` detail Delta/Vega/Gamma/Theta estimates,
-their standard errors, and 95 % confidence intervals, enabling direct
-comparison with Black–Scholes analytics.
-
-## Artifact index
-
-- `docs/artifacts/manifest.json` – reproducibility metadata (compiler, flags,
-  platform, executed commands, MC/Heston/Greeks/American seeds & summaries).
-- `qmc_vs_prng_equal_time.csv` / `.png` – equal-time MC RMSE comparison.
-- `heston_qe_convergence.csv` / `.png` – Andersen QE vs Euler convergence.
-- `greeks_ci.csv` / `.png` – LR/pathwise Greeks with confidence bands.
-- `pde_order_slope.csv` / `.png` – log–log error slopes for Crank–Nicolson.
-- `american_convergence.csv` / `.png` – PSOR/binomial/LSMC agreement.
-- `barrier_validation.csv` / `.png` – MC + PDE vs Reiner–Rubinstein.
-
-> Regenerate with `./scripts/reproduce_all.sh` whenever pricing engines or RNGs change
-> so recruiters and reviewers always see current evidence.
+The [results guide](Results.md) explains the evidence behind these
+limits. For a new build, use the [numerical checks](Validation.md).
+For the v0.4.0 portfolio measurements, use the
+[benchmark definitions and raw timings](product/DERIVATIVES_SYSTEM_HUB.md).

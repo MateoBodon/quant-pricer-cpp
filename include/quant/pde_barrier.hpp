@@ -17,8 +17,7 @@ struct BarrierPdeParams {
     bool log_space{true};
 };
 
-// Price barrier option via CN in log-space.
-// Returns present value only (price).
+/// Price a barrier option on a log spot grid with Crank–Nicolson time steps.
 double price_barrier_crank_nicolson(const BarrierPdeParams& params, ::quant::OptionType opt);
 
 struct BarrierPdeGreeksResult {
@@ -27,7 +26,7 @@ struct BarrierPdeGreeksResult {
     double gamma;
 };
 
-// Price + Greeks (Δ, Γ) via three-point interpolation around spot.
+/// Estimate value, delta and gamma by interpolating around the starting spot.
 BarrierPdeGreeksResult price_barrier_crank_nicolson_greeks(const BarrierPdeParams& params,
                                                            ::quant::OptionType opt);
 

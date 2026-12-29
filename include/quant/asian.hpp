@@ -1,4 +1,4 @@
-/// Asian option Monte Carlo (arithmetic/geometric) with optional geometric CV
+/// Discrete arithmetic averaging under geometric Brownian motion.
 #pragma once
 
 #include <cstdint>
@@ -9,6 +9,8 @@ enum class Payoff { FixedStrike, FloatingStrike };
 enum class Average { Arithmetic, Geometric };
 enum class Qmc { None, Sobol, SobolScrambled };
 
+/// The fixed-strike arithmetic call uses prices observed at the ends of the time steps.
+/// Set use_geometric_cv to false. The control does not match this observation schedule.
 struct McParams {
     double spot;
     double strike;
@@ -33,6 +35,8 @@ struct McStatistic {
     double ci_high;
 };
 
+/// Estimate the discounted payoff. Both average settings currently use the arithmetic
+/// mean. FloatingStrike uses initial spot less that mean, floored at zero.
 McStatistic price_mc(const McParams& p);
 
 } // namespace quant::asian
