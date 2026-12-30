@@ -2,6 +2,13 @@
 
 ## 2026-12-30
 
+[Ticket 110](docs/tickets/ticket-110_barrier-greeks.md) started
+with two barrier puts whose prices added up correctly while their
+deltas had the same sign. The [worked example](docs/product/BARRIER_PUT.md)
+checks each hedge against the reflected price. Separate regressions
+cover payoffs that fall between grid points, the discount to the
+first hit and a missing Python parameter type.
+
 [Ticket 109](docs/tickets/ticket-109_generated-reports.md) follows
 a loss from the input row to the chart and the saved forecast.
 A second check uncovered a scaling plot that survived a later

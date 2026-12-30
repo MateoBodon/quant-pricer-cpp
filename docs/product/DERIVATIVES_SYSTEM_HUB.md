@@ -113,6 +113,8 @@ Python 3.12.2 and NumPy 2.5.0.
 returned aggregate P&L. The largest absolute difference was `4.37e-11`
 price units. The batch processed 32.13 million position and shock
 combinations per second. Neither method returned position detail.
+The [timing chart](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/images/portfolio-risk-v040.svg)
+compares the two ways of calling the same pricing functions.
 
 **Risk on 100,000 calls.** The batch processed 20.25 million positions
 per second. It shared discount factors and normal distribution terms

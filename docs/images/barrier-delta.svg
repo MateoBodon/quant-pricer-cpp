@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 462 315" width="640" height="436" role="img" aria-labelledby="title desc">
+<title id="title">Delta of an up-and-in put before and after activation</title>
+<desc id="desc">At a stock price of 100, delta is +0.100 before a hit and -0.496 after one. At 120 the put activates. The open circle shows the limit from below.</desc>
+<rect width="462" height="315" rx="9" fill="#f6faf8"/>
+<g font-family="system-ui, sans-serif">
+<text x="18" y="31" text-anchor="start" fill="#153938" font-weight="650" font-size="21">Knock-in put delta</text>
+<text x="437" y="31" text-anchor="end" fill="#436060" font-weight="440" font-size="17">Barrier 120</text>
+<path d="M68 63.5H428" stroke="#d4e2de"/>
+<text x="58" y="69.5" text-anchor="end" fill="#436060" font-weight="440" font-size="16">0.25</text>
+<path d="M68 116H428" stroke="#91a7a4"/>
+<text x="58" y="122" text-anchor="end" fill="#436060" font-weight="440" font-size="16">0</text>
+<path d="M68 168.5H428" stroke="#d4e2de"/>
+<text x="58" y="174.5" text-anchor="end" fill="#436060" font-weight="440" font-size="16">−0.25</text>
+<path d="M68 221.0H428" stroke="#d4e2de"/>
+<text x="58" y="227.0" text-anchor="end" fill="#436060" font-weight="440" font-size="16">−0.50</text>
+<text x="68" y="282" text-anchor="middle" fill="#153938" font-weight="440" font-size="17">90</text>
+<path d="M188 47V263" stroke="#889f9b" stroke-dasharray="3 4"/>
+<text x="188" y="282" text-anchor="middle" fill="#153938" font-weight="650" font-size="17">100</text>
+<text x="308" y="282" text-anchor="middle" fill="#153938" font-weight="440" font-size="17">110</text>
+<path d="M428 47V263" stroke="#889f9b" stroke-dasharray="3 4"/>
+<text x="428" y="282" text-anchor="middle" fill="#153938" font-weight="440" font-size="17">120</text>
+<text x="248" y="306" text-anchor="middle" fill="#436060" font-weight="440" font-size="17">Stock price</text>
+<polyline fill="none" stroke="#006550" stroke-width="3.4" stroke-linejoin="round" points="68,105.73 80,104.85 92,103.93 104,102.96 116,101.95 128,100.89 140,99.80 152,98.66 164,97.48 176,96.26 188,95.01 200,93.71 212,92.39 224,91.03 236,89.63 248,88.21 260,86.76 272,85.29 284,83.79 296,82.27 308,80.74 320,79.18 332,77.62 344,76.04 356,74.45 368,72.85 380,71.25 392,69.65 404,68.04 416,66.44 428,64.84"/>
+<polyline fill="none" stroke="#345087" stroke-width="3.4" stroke-linejoin="round" points="68,254.53 80,251.10 92,247.65 104,244.19 116,240.72 128,237.26 140,233.81 152,230.36 164,226.94 176,223.54 188,220.18 200,216.84 212,213.55 224,210.30 236,207.10 248,203.95 260,200.85 272,197.81 284,194.83 296,191.91 308,189.05 320,186.26 332,183.54 344,180.89 356,178.30 368,175.79 380,173.35 392,170.97 404,168.67 416,166.44 428,164.28"/>
+<circle cx="188" cy="95.01" r="5.3" fill="#006550" stroke="#f6faf8" stroke-width="2"/>
+<circle cx="188" cy="220.18" r="5.3" fill="#345087" stroke="#f6faf8" stroke-width="2"/>
+<circle cx="428" cy="64.84" r="5.3" fill="#f6faf8" stroke="#006550" stroke-width="2"/>
+<circle cx="428" cy="164.28" r="5.3" fill="#345087" stroke="#f6faf8" stroke-width="2"/>
+<text x="174" y="81" text-anchor="end" fill="#006550" font-weight="650" font-size="19">+0.100</text>
+<text x="200" y="55" text-anchor="start" fill="#006550" font-weight="650" font-size="17">Before the first hit</text>
+<text x="202" y="240" text-anchor="start" fill="#345087" font-weight="650" font-size="19">−0.496</text>
+<text x="284" y="240" text-anchor="start" fill="#345087" font-weight="650" font-size="17">After a hit</text>
+</g>
+</svg>

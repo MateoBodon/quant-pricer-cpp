@@ -447,6 +447,57 @@ def smoke_quote_inversion(cli: Path) -> None:
         assert proc.returncode > 0 and proc.stderr and not proc.stdout, command
 
 
+def smoke_barrier_contracts(cli: Path) -> None:
+    args = "barrier pde put up in 100 105 120 0 .02 0 .25 1 201 200 4".split()
+    parts = []
+    for leg in ("in", "out"):
+        args[4] = leg
+        z = json.loads(run_cli_plain(cli, *args, "--json"))
+        assert set(z) == {"price", "delta", "gamma"}
+        assert all(math.isfinite(x) for x in z.values())
+        assert float(run_cli_plain(cli, *args)) == z["price"]
+        parts.append(z)
+    inside, outside = parts
+    assert inside["delta"] > 0 > outside["delta"]
+    spot, strike, r, q, vol, t = 100.0, 105.0, 0.02, 0.0, 0.25, 1.0
+    _, price, d1, _ = _bs_common(spot, strike, r, q, vol, t)
+    delta = _norm_cdf(d1) - 1
+    gamma = math.exp(-(d1**2) / 2) / (spot * vol * math.sqrt(2 * math.pi * t))
+    for field, ref in (("price", price), ("delta", delta), ("gamma", gamma)):
+        assert_close(inside[field] + outside[field], ref, 1e-12, field)
+    analytic = ["barrier", "bs", *args[2:13]]
+    expected = float(run_cli_plain(cli, *analytic))
+    assert math.isfinite(expected)
+    assert_close(expected, 10.443926770747, 1e-11, "Analytic up-and-out put")
+
+    for contract in (args, analytic):
+        for index, bad in (
+            (5, "nan"),
+            (6, "0"),
+            (7, "inf"),
+            (8, "-1"),
+            (9, "0x"),
+            (10, "1e-900"),
+            (11, ".2x"),
+            (12, "-1"),
+        ):
+            invalid = contract.copy()
+            invalid[index] = bad
+            p = subprocess.run([str(cli), *invalid], capture_output=True)
+            assert p.returncode > 0 and not p.stdout, invalid
+    for invalid in (
+        [*analytic, "extra"],
+        [*args, "--json", "--json"],
+        [*args, "--unknown"],
+        [*args[:13], "2", "100", "4"],
+        [*args[:13], "40.5", "100", "4"],
+        [*args[:13], "40", "0", "4"],
+        [*args[:13], "40", "10", "1"],
+    ):
+        p = subprocess.run([str(cli), *invalid], capture_output=True)
+        assert p.returncode > 0 and not p.stdout, invalid
+
+
 def smoke_cli(cli: Path) -> None:
     smoke_quote_inversion(cli)
     # Black–Scholes analytics + implied vol
@@ -515,6 +566,7 @@ def smoke_cli(cli: Path) -> None:
         assert "std_error" in stat
 
     # Barrier pricing (analytic vs MC vs PDE)
+    smoke_barrier_contracts(cli)
     barrier_bs = float(
         run_cli_plain(
             cli,

@@ -2,25 +2,36 @@
 
 <a name="quant-pricer-cpp"></a>
 
-Give `quant-pricer-cpp` a book of European calls and puts and a list
-of shocks. The C++20 library reprices each position and reports how
-much the book gains or loses. The Python interface can also return the
-breakdown by position so you can trace a loss to a particular contract.
+The C++20 library prices options, calculates their sensitivities and
+reprices a portfolio under changes in spot, volatility, interest rates
+and time. The Python interface gives you each position’s contribution
+to the total gain or loss.
 
 [Install from source](https://github.com/MateoBodon/quant-pricer-cpp#run-the-corrected-source) ·
 [Portfolio example](docs/product/DERIVATIVES_SYSTEM_HUB.md) ·
 [Guides and C++ reference](https://mateobodon.github.io/quant-pricer-cpp/)
 
-The v0.4.0 benchmark repriced a generated book of 20,000 positions
-under 16 shocks. A single batch call replaced a Python loop over
-positions and shocks. Both methods used the C++ pricing functions.
-The largest difference between their portfolio totals was 4.4 × 10⁻¹¹ price units.
+## A put that gains when the stock rises
 
-![Median time for all 16 shocks on an Apple M3 Pro. The native batch took 9.96 ms and the Python loop took 278.08 ms.](docs/images/portfolio-risk-v040.svg)
+This up-and-in put pays only if the stock reaches 120 and finishes
+below the strike of 105. Before the first hit, a rising stock makes
+activation more likely. After a hit, the contract is an ordinary put.
 
-The [benchmark](docs/product/DERIVATIVES_SYSTEM_HUB.md) measured the
-time to compute portfolio totals. Requesting position detail adds
-320,000 values to the output for a book this size.
+Delta measures how the option price changes with the stock price.
+At 100, before the first hit, the earlier solver priced the put
+correctly to the cent but reported a delta of **−0.602**. The
+correct slope is **+0.100**.
+
+![Delta at spot 100 is +0.100 before activation and −0.496 after it. The open circle is the limiting delta just before the stock reaches 120.](docs/images/barrier-delta.svg)
+
+At 120 the put switches to the lower curve. The open circle marks
+the limit just before activation. With one year left, 25% volatility,
+a 2% interest rate and no dividends, a rise from 100 to 101 adds
+**0.1030** to the put before activation. After a hit, the same move
+reduces its value by **0.4881**.
+
+[Change the stock price or barrier history](https://mateobodon.github.io/quant-pricer-cpp/docs/images/barrier-put.html) ·
+[Derive the hedge](docs/product/BARRIER_PUT.md)
 
 <a name="when-does-the-call-start-to-gain-value"></a>
 
@@ -34,8 +45,6 @@ both spots correctly but reported zero delta at 98.
 
 [Move spot across the exercise boundary](https://mateobodon.github.io/quant-pricer-cpp/docs/images/zero-volatility.html)
 or [derive the corrected delta](docs/product/DETERMINISTIC_GREEKS.md).
-The calculator evaluates the formula in the browser. The checks below
-use the compiled library.
 
 <a name="when-is-waiting-worth-less-than-exercising"></a>
 
@@ -79,16 +88,22 @@ the rate rises one percentage point and one day passes, the book loses
 **1,186.35** model price units. The short put accounts for **654.37**
 of the loss.
 
-To check the two pricing examples, run these commands in the same shell.
+For a larger book, use the batch interface to return one total per
+scenario. The [v0.4.0 benchmark](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/product/DERIVATIVES_SYSTEM_HUB.md#what-the-benchmark-measured)
+compares this call with a loop over positions and shocks in Python.
+
+To check the sensitivities and exercise decisions, run
 
 ```sh
 python -IB tests/test_zero_volatility_fast.py
+python -IB python/examples/barrier_put.py
 python -IB python/examples/check_american_exercise.py
 ```
 
-The first command compares sensitivities with discounted cash flows.
-The second checks the put against the tree and shows how the price of
-a call changes as you refine a finite-difference grid.
+The first command checks the slopes against discounted cash flows.
+The second compares two barrier puts with the ordinary put they
+replicate. The last traces the exercise decision through a tree
+and checks how an American call price changes on finer grids.
 
 ### Native tests
 
@@ -178,6 +193,10 @@ before interpreting a flat stretch of the chart.
   for prices alone. If you fitted parameters with an earlier version,
   [check the pricing routine](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/data/README.md)
   before fitting again.
+- Recheck [barrier sensitivities](docs/product/BARRIER_PUT.md)
+  from older grids. A knock-in could have the right price to the
+  cent and the wrong sign for delta. Check gamma again on a finer
+  grid, especially at low volatility.
 - On earlier builds, set `control_variate` to false for barrier Monte
   Carlo. A [knock-out call](docs/Validation.md) could otherwise produce
   the payoff of a put.
@@ -199,5 +218,6 @@ for open questions.
 [Contributing](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/CONTRIBUTING.md)
 
 Codex prepared the guides and implemented and tested the corrections
-to sensitivities, exercise decisions, Heston pricing and calibration,
-implied volatility, Monte Carlo estimates and risk statistics.
+to sensitivities, barrier pricing, exercise decisions, Heston pricing
+and calibration, implied volatility, Monte Carlo estimates and
+risk statistics.

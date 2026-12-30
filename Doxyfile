@@ -10,6 +10,7 @@ INPUT                  = include/quant include/quant/qmc README.md docs/api/inde
                          docs/product/DETERMINISTIC_GREEKS.md \
                          docs/product/FRACTIONAL_VEGA.md \
                          docs/product/AMERICAN_EXERCISE.md \
+                         docs/product/BARRIER_PUT.md \
                          docs/Results.md docs/Validation.md
 IMAGE_PATH             = docs/images
 FILE_PATTERNS          = *.hpp *.md

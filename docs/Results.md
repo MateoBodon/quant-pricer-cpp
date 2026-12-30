@@ -8,7 +8,7 @@ Both used positive volatility. Neither could detect what happened when
 the stock followed a deterministic path.
 
 Later source changes corrected sensitivities, exercise decisions,
-Heston prices and a biased adjustment in barrier Monte Carlo. The [published wheels](https://github.com/MateoBodon/quant-pricer-cpp/releases/tag/v0.4.0)
+Heston prices and the treatment of barriers in several engines. The [published wheels](https://github.com/MateoBodon/quant-pricer-cpp/releases/tag/v0.4.0)
 and their measurements remain unchanged. Use the [current source](../README.md)
 for the corrected calculations.
 
@@ -25,6 +25,11 @@ grid. Its exact ties all had equal interest rates and dividend yields.
 Separate native tests cover unequal rates, overflow and cancellation.
 A [fractional-day check](product/FRACTIONAL_VEGA.md) tests vega with
 positive volatility.
+
+**Barrier hedges.** The earlier [knock-in put calculation](product/BARRIER_PUT.md)
+gave a negative delta at spot 100. The price actually rises as spot
+approaches the barrier. The grid now distinguishes the two contracts
+and returns the same price whether or not the caller asks for Greeks.
 
 **Knock-out options.** With spot equal to strike and zero rates,
 a control applied only to surviving paths turned a call payoff into a put.
@@ -88,12 +93,12 @@ Those timings cannot support a speed claim for a correctly priced call.
 
 The earlier integrator assigned the higher price to the call with
 the higher strike. Both calls expire on the same day. Whatever the
-stock does, the 106 call pays at least as much as the 108.
+stock does, the call struck at 106 pays at least as much as the one
+struck at 108. The correction moved the two prices in opposite
+directions.
 
-| Strike | Earlier call | Current call | QuantLib |
-| ---: | ---: | ---: | ---: |
-| 106 | 0.000774 | 0.004485 | 0.004485 |
-| 108 | 0.002076 | 0.000202 | 0.000202 |
+- At strike **106**, the price rose from 0.000774 to **0.004485**.
+- At strike **108**, the price fell from 0.002076 to **0.000202**.
 
 For these seven-day options, high frequencies still contribute to
 the price. The earlier
@@ -135,18 +140,24 @@ In the base case, a one-year call at spot and strike 100,
 switching from clipped Euler to full truncation closed almost
 all of the gap. At 64 steps, full truncation and
 the quadratic-exponential method with a martingale correction
-(QE-M) had nearly the same root mean square error.
+(QE-M) had nearly the same root mean square error, 0.0670 and
+0.0664 respectively, compared with 0.1609 for clipped Euler.
 
-| Call | Clipped Euler | Full truncation | QE-M |
-| --- | ---: | ---: | ---: |
-| One year, base case | 0.1609 | 0.0670 | 0.0664 |
-| One year, larger variance shocks | 1.2579 | 0.1075 | 0.0531 |
-| Six months, lower initial variance | 1.0662 | 0.1294 | 0.0256 |
+The gap between full truncation and QE-M widens for two other
+calls. The one-year contract has larger shocks to variance. The
+six-month contract starts at a lower variance. Other parameters
+also change, so the differences cannot be attributed to a single
+input.
+
+| Method | One year | Half year |
+| --- | ---: | ---: |
+| Clipped | 1.2579 | 1.0662 |
+| Full | 0.1075 | 0.1294 |
+| QE-M | 0.0531 | 0.0256 |
 
 Each entry gives the 64-step root mean square error in price
 units against the analytic integral. Each method used the same
-16 seeds and 8,192 antithetic pairs per seed. The second and
-third contracts change several parameters at once. The [step comparison](https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Validation.html#heston-reference)
+16 seeds and 8,192 antithetic pairs per seed. The [step comparison](https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Validation.html#heston-reference)
 includes every grid from 8 to 128 steps. The estimates depend on
 the contracts and the sampling budget.
 

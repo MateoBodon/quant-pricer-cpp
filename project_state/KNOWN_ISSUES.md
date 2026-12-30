@@ -19,6 +19,23 @@ commands:
 
 # Known Issues
 
+## Barrier options near a hit
+
+Recalculate older barrier hedges and rebates. A grid could apply
+a knock-out slope to the matching knock-in, miss a narrow payoff
+or report zero sensitivities next to the barrier. Earlier Python
+builds exposed `barrier_pde_price` without the parameter class it
+required. Rebuild from source to use `BarrierPdeParams`.
+
+The revised [log grid](../docs/Design.md#continuous-barriers)
+still needs refinement and a domain check. In the
+[low-volatility example](../docs/Validation.md#barrier-rebates-and-grid-resolution)
+even 801 nodes give the wrong sign for gamma. With a positive
+knock-out rebate and negative rates, the discount formula can
+require the square root of a negative number. The analytic
+engine raises an error in that case. Use the grid and check
+convergence instead.
+
 ## Reports from different runs
 
 An earlier loss summary could overwrite the input CSV if the two
