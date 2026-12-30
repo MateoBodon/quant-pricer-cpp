@@ -16,7 +16,9 @@
 #include "quant/risk.hpp"
 #include "quant/version.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <semaphore>
 #include <stdexcept>
@@ -54,6 +56,46 @@ class HestonBatchWorkerLease {
   private:
     std::size_t acquired_workers_{0};
 };
+
+// The Python arrays stay alive on the caller's stack. Workers use only
+// their raw buffers, write disjoint ranges and never call Python.
+template <class PriceRange> void price_heston_ranges(std::size_t item_count, const PriceRange& price_range) {
+    const std::size_t desired_workers = std::min(
+        kHestonBatchMaxWorkers,
+        std::max<std::size_t>(1, (item_count + kHestonBatchItemsPerWorker - 1) / kHestonBatchItemsPerWorker));
+    std::array<std::exception_ptr, kHestonBatchMaxWorkers> failures{};
+    {
+        py::gil_scoped_release release;
+        HestonBatchWorkerLease lease(desired_workers);
+        const std::size_t count = lease.worker_count();
+        if (count == 1) {
+            price_range(0, item_count);
+            return;
+        }
+
+        // Destroy the threads before returning the lease or reacquiring the GIL,
+        // even if the next thread cannot be started.
+        const std::size_t chunk = (item_count + count - 1) / count;
+        std::array<std::jthread, kHestonBatchMaxWorkers> workers;
+        for (std::size_t worker = 0; worker < count; ++worker) {
+            const std::size_t begin = worker * chunk;
+            const std::size_t end = std::min(begin + chunk, item_count);
+            workers[worker] = std::jthread([&price_range, &failures, worker, begin, end]() noexcept {
+                try {
+                    price_range(begin, end);
+                } catch (...) {
+                    failures[worker] = std::current_exception();
+                }
+            });
+        }
+    }
+    // Ranges are contiguous and processed in ascending order. Report the first
+    // failing output index regardless of the order in which the workers finish.
+    for (const auto& failure : failures) {
+        if (failure)
+            std::rethrow_exception(failure);
+    }
+}
 
 enum class HestonBatchOutput { Call, Put, ImpliedVol, CallMetrics };
 
@@ -110,57 +152,33 @@ heston_analytic_batch(const py::array_t<double, py::array::c_style | py::array::
     const double* param_data = params.data();
     double* result_data = results.mutable_data();
     const std::size_t item_count = static_cast<std::size_t>(output_count);
-    const std::size_t desired_workers = std::min(
-        kHestonBatchMaxWorkers,
-        std::max<std::size_t>(1, (item_count + kHestonBatchItemsPerWorker - 1) / kHestonBatchItemsPerWorker));
-    {
-        py::gil_scoped_release release;
-        HestonBatchWorkerLease worker_lease(desired_workers);
-        const std::size_t worker_count = worker_lease.worker_count();
-        const std::size_t chunk_size = (item_count + worker_count - 1) / worker_count;
-        auto price_range = [=](std::size_t begin, std::size_t end) {
-            for (std::size_t index = begin; index < end; ++index) {
-                const double* market_row = market_data + (broadcast_markets ? 0 : index * 5);
-                const double* param_row = param_data + (broadcast_params ? 0 : index * 5);
-                const quant::heston::MarketParams market{market_row[0], market_row[1], market_row[2],
-                                                         market_row[3], market_row[4]};
-                const quant::heston::Params parameter{param_row[0], param_row[1], param_row[2], param_row[3],
-                                                      param_row[4]};
-                switch (output) {
-                case HestonBatchOutput::Call:
-                    result_data[index] = quant::heston::call_analytic(market, parameter);
-                    break;
-                case HestonBatchOutput::Put:
-                    result_data[index] = quant::heston::put_analytic(market, parameter);
-                    break;
-                case HestonBatchOutput::ImpliedVol:
-                    result_data[index] = quant::heston::implied_vol_call(market, parameter);
-                    break;
-                case HestonBatchOutput::CallMetrics: {
-                    const double call_price = quant::heston::call_analytic(market, parameter);
-                    result_data[2 * index] = call_price;
-                    result_data[2 * index + 1] = quant::bs::implied_vol_call(
-                        market.spot, market.strike, market.rate, market.dividend, market.time, call_price);
-                    break;
-                }
-                }
+    price_heston_ranges(item_count, [=](std::size_t begin, std::size_t end) {
+        for (std::size_t index = begin; index < end; ++index) {
+            const double* market_row = market_data + (broadcast_markets ? 0 : index * 5);
+            const double* param_row = param_data + (broadcast_params ? 0 : index * 5);
+            const quant::heston::MarketParams market{market_row[0], market_row[1], market_row[2],
+                                                     market_row[3], market_row[4]};
+            const quant::heston::Params parameter{param_row[0], param_row[1], param_row[2], param_row[3],
+                                                  param_row[4]};
+            switch (output) {
+            case HestonBatchOutput::Call:
+                result_data[index] = quant::heston::call_analytic(market, parameter);
+                break;
+            case HestonBatchOutput::Put:
+                result_data[index] = quant::heston::put_analytic(market, parameter);
+                break;
+            case HestonBatchOutput::ImpliedVol:
+                result_data[index] = quant::heston::implied_vol_call(market, parameter);
+                break;
+            case HestonBatchOutput::CallMetrics: {
+                const auto metrics = quant::heston::call_metrics(market, parameter);
+                result_data[2 * index] = metrics.price;
+                result_data[2 * index + 1] = metrics.implied_vol;
+                break;
             }
-        };
-        if (worker_count == 1) {
-            price_range(0, item_count);
-        } else {
-            std::vector<std::jthread> workers;
-            workers.reserve(worker_count);
-            for (std::size_t worker = 0; worker < worker_count; ++worker) {
-                const std::size_t begin = worker * chunk_size;
-                const std::size_t end = std::min(item_count, begin + chunk_size);
-                if (begin >= end) {
-                    break;
-                }
-                workers.emplace_back(price_range, begin, end);
             }
         }
-    }
+    });
     return results;
 }
 
@@ -190,45 +208,21 @@ heston_call_metrics_grid(const py::array_t<double, py::array::c_style | py::arra
     double* result_data = results.mutable_data();
     const std::size_t item_count = static_cast<std::size_t>(grid_item_count);
     const std::size_t markets_per_parameter = static_cast<std::size_t>(market_count);
-    const std::size_t desired_workers = std::min(
-        kHestonBatchMaxWorkers,
-        std::max<std::size_t>(1, (item_count + kHestonBatchItemsPerWorker - 1) / kHestonBatchItemsPerWorker));
-    {
-        py::gil_scoped_release release;
-        HestonBatchWorkerLease worker_lease(desired_workers);
-        const std::size_t worker_count = worker_lease.worker_count();
-        const std::size_t chunk_size = (item_count + worker_count - 1) / worker_count;
-        auto price_range = [=](std::size_t begin, std::size_t end) {
-            for (std::size_t index = begin; index < end; ++index) {
-                const std::size_t parameter_index = index / markets_per_parameter;
-                const std::size_t market_index = index % markets_per_parameter;
-                const double* market_row = market_data + market_index * 5;
-                const double* param_row = param_data + parameter_index * 5;
-                const quant::heston::MarketParams market{market_row[0], market_row[1], market_row[2],
-                                                         market_row[3], market_row[4]};
-                const quant::heston::Params parameter{param_row[0], param_row[1], param_row[2], param_row[3],
-                                                      param_row[4]};
-                const double call_price = quant::heston::call_analytic(market, parameter);
-                result_data[2 * index] = call_price;
-                result_data[2 * index + 1] = quant::bs::implied_vol_call(
-                    market.spot, market.strike, market.rate, market.dividend, market.time, call_price);
-            }
-        };
-        if (worker_count == 1) {
-            price_range(0, item_count);
-        } else {
-            std::vector<std::jthread> workers;
-            workers.reserve(worker_count);
-            for (std::size_t worker = 0; worker < worker_count; ++worker) {
-                const std::size_t begin = worker * chunk_size;
-                const std::size_t end = std::min(item_count, begin + chunk_size);
-                if (begin >= end) {
-                    break;
-                }
-                workers.emplace_back(price_range, begin, end);
-            }
+    price_heston_ranges(item_count, [=](std::size_t begin, std::size_t end) {
+        for (std::size_t index = begin; index < end; ++index) {
+            const std::size_t parameter_index = index / markets_per_parameter;
+            const std::size_t market_index = index % markets_per_parameter;
+            const double* market_row = market_data + market_index * 5;
+            const double* param_row = param_data + parameter_index * 5;
+            const quant::heston::MarketParams market{market_row[0], market_row[1], market_row[2],
+                                                     market_row[3], market_row[4]};
+            const quant::heston::Params parameter{param_row[0], param_row[1], param_row[2], param_row[3],
+                                                  param_row[4]};
+            const auto metrics = quant::heston::call_metrics(market, parameter);
+            result_data[2 * index] = metrics.price;
+            result_data[2 * index + 1] = metrics.implied_vol;
         }
-    }
+    });
     return results;
 }
 
@@ -651,11 +645,12 @@ PYBIND11_MODULE(pyquant_pricer, m) {
           py::arg("params"),
           "Risk-neutral characteristic function of the logarithm of the terminal stock price.");
     m.def("heston_implied_vol", &quant::heston::implied_vol_call, py::arg("mkt"), py::arg("params"),
-          "Black–Scholes volatility that recovers the analytic Heston call price.");
+          "Recover the Black–Scholes volatility. A call too close to a discounted bound raises ValueError.");
 
     py::enum_<quant::heston::McParams::Scheme>(m, "HestonScheme")
         .value("Euler", quant::heston::McParams::Scheme::Euler)
-        .value("QE", quant::heston::McParams::Scheme::QE);
+        .value("QE", quant::heston::McParams::Scheme::QE)
+        .value("FullTruncation", quant::heston::McParams::Scheme::FullTruncation);
 
     py::class_<quant::heston::McParams>(m, "HestonMcParams")
         .def(py::init<>())
@@ -673,8 +668,8 @@ PYBIND11_MODULE(pyquant_pricer, m) {
         .def_readonly("std_error", &quant::heston::McResult::std_error);
 
     m.def("heston_call_qe_mc", &quant::heston::call_qe_mc, py::arg("params"),
-          "Experimental simulation of a European call. The QE scheme can set positive variance draws to "
-          "zero. Use heston_call_analytic for a reference price.");
+          "Simulate a European call using QE-M, clipped Euler or full-truncation Euler. With antithetics "
+          "enabled num_paths counts pairs. The standard error measures sampling noise only.");
 
     // Risk
     py::class_<quant::risk::VarEs>(m, "VarEs")

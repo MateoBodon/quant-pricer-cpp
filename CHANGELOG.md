@@ -11,6 +11,33 @@
 
 ## Unreleased
 
+- Reprice Heston contracts from earlier builds. The fixed integration
+  rule could reverse [call prices across strikes](docs/Results.md#heston-prices-across-strikes).
+  The library now bounds the Fourier tail separately. Batch failures
+  raise an exception on the calling thread. Prices near a discounted
+  bound can be returned even when implied volatility is unavailable.
+- The QE simulation keeps positive variance draws and preserves
+  the forward using Andersen’s martingale correction. It can reject
+  grids where a finite second moment cannot be established.
+  `--heston-full-truncation` adds an Euler comparison. The existing
+  `--heston-euler` still clips each negative proposal. Supply `--mc`
+  for any simulation flag. Without it, the CLI now rejects those
+  flags instead of silently returning an analytic price.
+- [Simulation reports](scripts/heston_qe_vs_analytic.py) now take an
+  explicit `--paths` count literally and give one row per seed.
+  Signed errors replace the old single-run bias fields. The summary
+  gives RMSE only for repeated runs. The estimates retain warnings
+  and the summary counts the runs that triggered them.
+- Refit parameters from the [standalone calibration](data/README.md).
+  It now checks every retained contract, includes puts, enforces
+  parameter bounds and requires convergence. The plots identify
+  the option sides and show which inputs entered the fit.
+- [The rolling VaR report](scripts/report.py) accepts a returns CSV
+  and writes a chart. The [retired PDF command](https://github.com/MateoBodon/quant-pricer-cpp/blob/2bc7c4f3be2d830a7a6443b155d2c1c8f9eb471c/scripts/report.py)
+  requested an unsupported Heston flag and silently omitted failed
+  prices. Use the [calibration commands](data/README.md) for option
+  tables and figures.
+
 - Reprice earlier Sobol simulations. The [first two coordinates](docs/Validation.md#sobol-sampling-and-the-first-path)
   could be identical. Fixed and seed-selected digital shifts now keep
   the first point away from the corner. For a stochastic price based

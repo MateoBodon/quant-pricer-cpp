@@ -179,16 +179,33 @@ the price is accurate.
 
 ## Heston pricing
 
-The [analytic implementation](../src/heston.cpp) integrates the
-characteristic function for a European call and uses put–call parity
-for a put. The fixed integration grid can reverse the order of
-[short-dated calls at neighboring strikes](Results.md#heston-prices-across-strikes).
-The experimental quadratic-exponential simulation can turn positive
-variance draws into zeros.
+Price a call with `heston_call_analytic` if the model parameters
+are known. The [implementation](../src/heston.cpp) integrates a
+correction to Black–Scholes. It checks the finite integration range
+and bounds the tail separately. Put prices follow by discounted
+put–call parity. Both prices can be useful even when a premium is
+too close to intrinsic value to infer volatility.
 
-The [standalone calibration script](../data/README.md) evaluates a
-different pricing formula. It can return negative call prices even
-before fitting a surface.
+For a [simulation](Validation.md#heston-prices-and-simulation-error),
+the choice of variance update matters most near zero.
+
+- `QE` uses Andersen’s quadratic-exponential rule with a martingale
+  correction. It matches the first two conditional moments of
+  variance and preserves the stock forward under continuous draws.
+- `Euler` replaces each negative variance proposal with zero.
+- `FullTruncation` keeps the proposal as the next state. In the
+  variance drift and both diffusions, and in the log-stock drift,
+  it uses the positive part of that state.
+
+The [mathematical notes](Heston.md) explain what the sampling error
+covers. A change in time step can shift the entire price distribution
+even if individual estimates have narrow intervals. The
+[comparison across strikes](Results.md#heston-prices-across-strikes)
+also shows why the analytic reference needs its own check.
+
+To estimate parameters from a single date of implied volatilities,
+use the [calibration guide](../data/README.md). The optimizer can
+fit several combinations of parameters almost equally well.
 
 <a name="other-simulation-and-backtest-limits"></a>
 
@@ -302,7 +319,17 @@ Earlier builds treated `alpha` as the breach probability and overcounted
 transitions. Recompute both tests from the original indicators using
 the confidence level. The [rolling normal report](../scripts/report.py)
 uses the previous 250 returns for each forecast. Its default confidence
-is 99%.
+is 99%. Supply a `ret` column of decimal returns, oldest first, with one
+row per session. Each forecast needs 250 earlier observations.
+
+```sh
+python scripts/report.py --returns-csv returns.csv \
+    --alpha 0.99 --output-png build/var.png
+```
+
+A breach occurs when the next loss exceeds the forecast. A tie does
+not count. The CLI can draw the chart without the Python extension.
+Install the current extension to include the coverage tests.
 
 ## Lookback observations
 

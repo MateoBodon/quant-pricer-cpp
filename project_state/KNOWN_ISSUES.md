@@ -84,11 +84,18 @@ crossing step can also differ from immediate payment.
 - **Greek conventions.** With term structures, theta holds the
   effective rates and volatility fixed. Roll the curves explicitly for
   a dated scenario. See [sensitivity units](../docs/Greeks.md).
-- **Heston calibration.** The [standalone script](../scripts/calibrate_heston.py)
-  can produce a negative call price. Its optimizer can report success
-  for parameters outside the stated bounds. See the
-  [single-contract check](../data/README.md). The C++ analytic engine
-  uses a separate characteristic function.
+- **Heston integration.** A [comparison of two quadrature rules](../docs/Heston.md)
+  can miss a feature shared by both orders. The solver refuses
+  unresolved integrals and can run out of panels near perfect
+  correlation. Volatility inversion also fails when rounding can
+  erase the time value. Request prices alone in that case.
+- **Time-step bias.** The [simulation](../docs/Validation.md#the-size-of-a-time-step)
+  reports sampling error for a chosen grid. The QE moment check
+  can reject safe grids near a branch threshold or a pole.
+- **Heston calibration.** The [optimizer](../data/README.md) restricts
+  correlation to a negative range. Its penalty permits a negative
+  Feller margin. A converged fit can still land at a limit or change
+  sharply when the selection of contracts changes.
 
 ## Earlier findings
 
@@ -118,14 +125,12 @@ crossing step can also differ from immediate payment.
   so avoid interpreting that value as a finite curvature. See
   [ticket-100](../docs/tickets/ticket-100_deterministic-greeks.md).
 
-- **Open** — In the exponential branch of Heston QE, a sign error can
-  collapse the positive part of the variance mixture to zero. See the
-  [one-step calculation](../docs/agent_runs/20261228_004910_ticket-100_boundary-review/RESULTS.md).
-  The historical pricing bias remains unresolved.
-- **Heston integration.** The fixed 32-point rule can make a
-  [seven-day call](../docs/Results.md#heston-prices-across-strikes)
-  more expensive at a higher strike. Check prices independently,
-  including those used to infer volatility.
+- **Heston on earlier builds.** The fixed integration rule could
+  [reverse nearby call prices](../docs/Results.md#heston-prices-across-strikes).
+  The [old exponential draw](../docs/agent_runs/20261228_004910_ticket-100_boundary-review/RESULTS.md)
+  could erase positive variance. The standalone Python fit could
+  return a negative call price. Reprice or refit with the current
+  source before using those estimates.
 - WRDS live runs are gated by environment variables (`WRDS_ENABLED=1` + credentials); MARKET tests skip without them (`wrds_pipeline/tests/test_wrds_pipeline.py`).
 - RESOLVED (2025-12-23): WRDS pipeline previously lacked explicit as-of guards for `quote_date` mismatches in calibration/OOS; hard checks and poison FAST tests added. Run log: `docs/agent_runs/20251223_183500_ticket-02_wrds-asof-checks/`.
 - RESOLVED (2025-12-25): Headline synthetic scripts previously allowed implicit defaults; now require frozen protocol configs and record hashes in manifest/metrics snapshot. Run log: `docs/agent_runs/20251225_221338_ticket-04_freeze-validation-grid/`.

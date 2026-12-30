@@ -17,6 +17,19 @@ commands:
 
 ## Unreleased regression checks
 
+At seven days the [Heston calls](../docs/Results.md#heston-prices-across-strikes)
+now fall from 0.004485 at strike 106 to 0.000202 at 108. The earlier
+build gave 0.000774 and 0.002076. The [QuantLib comparison](../docs/Validation.md#heston-prices-and-simulation-error)
+checks the levels as well as the ordering.
+
+For a one-year call at spot and strike 100, 64 steps gave nearly
+the same root mean square price error with QE-M and full-truncation
+Euler, 0.0664 and 0.0670 respectively. Clipping negative Euler
+proposals raised that error to 0.1609. Each method used 16 runs of
+8,192 antithetic pairs. The [other cases and methods](../docs/Results.md#the-effect-of-a-negative-variance-step)
+give different gaps. These comparisons leave the dated release
+measurements below intact.
+
 [The European call comparison](../docs/Validation.md#sobol-sampling-and-the-first-path)
 keeps all 64 observation dates. One fixed Sobol estimate fell from
 6,926.72 to 7.98206 against an analytic 7.96557. With 16 independent

@@ -22,6 +22,7 @@ CHECKS = (
     "tests/test_python_heston_symmetric_batch_broadcast_fast.py",
     "tests/test_python_heston_call_metrics_grid_fast.py",
     "tests/test_python_heston_analytic_batch_concurrency_fast.py",
+    "tests/test_python_heston_batch_errors_fast.py",
     "tests/test_python_heston_batch_docs_fast.py",
     "tests/test_python_version_binding_fast.py",
 )

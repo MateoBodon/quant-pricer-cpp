@@ -7,8 +7,8 @@ A separate comparison checked prices and sensitivities against QuantLib.
 Both used positive volatility. Neither could detect what happened when
 the stock followed a deterministic path.
 
-Later source changes corrected sensitivities, exercise decisions and a
-biased adjustment in barrier Monte Carlo. The [published wheels](https://github.com/MateoBodon/quant-pricer-cpp/releases/tag/v0.4.0)
+Later source changes corrected sensitivities, exercise decisions,
+Heston prices and a biased adjustment in barrier Monte Carlo. The [published wheels](https://github.com/MateoBodon/quant-pricer-cpp/releases/tag/v0.4.0)
 and their measurements remain unchanged. Use the [current source](../README.md)
 for the corrected calculations.
 
@@ -86,21 +86,23 @@ Those timings cannot support a speed claim for a correctly priced call.
 
 ### Heston prices across strikes
 
-A call struck at 106 pays at least as much as a call struck at 108
-on every path. With seven days left, the native analytic method gives
-the opposite ranking. Both prices look plausible in isolation.
+The earlier integrator assigned the higher price to the call with
+the higher strike. Both calls expire on the same day. Whatever the
+stock does, the 106 call pays at least as much as the 108.
 
-| Strike | Native call | QuantLib call |
-| ---: | ---: | ---: |
-| 106 | 0.000774 | 0.004485 |
-| 108 | 0.002076 | 0.000202 |
+| Strike | Earlier call | Current call | QuantLib |
+| ---: | ---: | ---: | ---: |
+| 106 | 0.000774 | 0.004485 | 0.004485 |
+| 108 | 0.002076 | 0.000202 | 0.000202 |
 
-The comparison uses the same annual rates and 7/365 years to expiry.
-QuantLib 1.42.1 used the analytic Heston engine with adaptive
-integration and a second engine with exponential fitting.
-Reintegrating the native characteristic function with adaptive
-quadrature also restores the order. The fixed 32-point rule misses
-part of the integral for these short maturities.
+For these seven-day options, high frequencies still contribute to
+the price. The earlier
+[32-point integration rule](https://github.com/MateoBodon/quant-pricer-cpp/blob/2bc7c4f3be2d830a7a6443b155d2c1c8f9eb471c/src/heston.cpp)
+missed part of that contribution. The current solver refines the integration over finite
+intervals and separately bounds the discarded tail. Repeating the
+calculation with QuantLib 1.42.1 gave the same two prices to the
+precision shown, using both adaptive integration and exponential
+fitting.
 
 ```python
 import pyquant_pricer as qp
@@ -114,20 +116,51 @@ for strike in (106, 108):
     print(strike, qp.heston_call_analytic(m, h))
 ```
 
-Check the price across nearby strikes before interpreting an implied
-volatility. An increasing call price rules out the result immediately.
-A decreasing price alone cannot establish accuracy.
+The [full comparison](https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Validation.html#heston-reference)
+includes both calls and puts. A price can pass the ordering test
+and still be wrong. In the checker’s calm case, the old rule priced the one-day call
+at strike 100 at 0.13822. The reference price was 0.25110.
 
-**Heston simulation.** In the [base case](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/heston_qe_vs_analytic.csv)
-with 64 steps and 80,000 paths, the quadratic-exponential estimate
-was 8.81843 against 7.68842 analytically. The [variance update](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/src/heston.cpp#L253-L263)
-can turn positive exponential draws into zeros. Avoid this simulation
-as a reference. The observed gap alone cannot isolate its cause.
+<a name="heston-simulation"></a>
 
-**Heston calibration.** The [standalone Python routine](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/data/README.md)
-can return a negative call price for an ordinary set of parameters.
-It uses its own formula. The native analytic interface takes parameters
-as inputs and performs no calibration.
+### The effect of a negative variance step
+
+At zero variance a volatility shock disappears. In a simulation,
+even a short time step can produce a negative variance estimate.
+Two common fixes give different prices. Clipped Euler replaces
+that estimate with zero. Full truncation keeps it and uses zero
+only where the next calculation needs a nonnegative variance.
+
+In the base case, a one-year call at spot and strike 100,
+switching from clipped Euler to full truncation closed almost
+all of the gap. At 64 steps, full truncation and
+the quadratic-exponential method with a martingale correction
+(QE-M) had nearly the same root mean square error.
+
+| Call | Clipped Euler | Full truncation | QE-M |
+| --- | ---: | ---: | ---: |
+| One year, base case | 0.1609 | 0.0670 | 0.0664 |
+| One year, larger variance shocks | 1.2579 | 0.1075 | 0.0531 |
+| Six months, lower initial variance | 1.0662 | 0.1294 | 0.0256 |
+
+Each entry gives the 64-step root mean square error in price
+units against the analytic integral. Each method used the same
+16 seeds and 8,192 antithetic pairs per seed. The second and
+third contracts change several parameters at once. The [step comparison](https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Validation.html#heston-reference)
+includes every grid from 8 to 128 steps. The estimates depend on
+the contracts and the sampling budget.
+
+The [archived base run](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/heston_qe_vs_analytic.csv)
+used 80,000 pairs, 64 steps and seed 2025. It priced the call at
+8.81843 against 7.68842 analytically. A sign error could erase
+positive variance draws. Restoring those draws and correcting the
+stock update together gave **7.68500** with a sampling standard
+error of **0.02104**. One run cannot separate the effects of the
+two changes.
+
+The archived table also added the estimated sampling variance to
+a squared error that already contained sampling noise. The new
+table calculates RMSE from the squared differences across seeds.
 
 ### Archived QuantLib comparison
 

@@ -1,228 +1,39 @@
 #!/usr/bin/env python3
-"""
-Generate figures and a PDF report from options CSV, calibration JSON, Heston series CSV, and returns CSV.
+"""Compare one-day losses with rolling normal value at risk (VaR).
 
-Outputs to docs/artifacts/ by default:
-  - heston_error_heatmap.png (price error in bps across moneyness×tenor)
-  - iv_surface.png (market IV scatter by moneyness×tenor)
-  - heston_params.png (parameter time series)
-  - var_backtest.png (rolling VaR and exceptions)
-  - onepager.pdf / twopager.pdf (stitched overview)
+Supply one row per consecutive session, oldest first. In the ret column,
+0.01 means a 1% gain. The first 250 returns set the forecast for session
+251. Count a breach when the loss (minus the return) exceeds the forecast.
+A tie does not count. The chart numbers sessions from zero.
 
-Usage:
-  python scripts/report.py \
-    --options_csv data/options.csv \
-    --calib_json docs/artifacts/heston_calib.json \
-    --returns_csv data/returns.csv \
-    --series_csv docs/artifacts/heston_series.csv \
-    --artifacts_dir docs/artifacts
+    python scripts/report.py --returns-csv returns.csv --alpha 0.99 \\
+        --output-png reports/_runs/var_backtest.png
+
+For Heston fits use scripts/calibrate_heston.py for one date or
+scripts/heston_series_plot.py for several dates. The retired options and
+risk PDF generator remains at commit 2bc7c4f3be2d830a7a6443b155d2c1c8f9eb471c.
 """
+
 import argparse
-import json
-import math
-import os
-import subprocess
-import sys
-
-from manifest_utils import ARTIFACTS_ROOT
-
-
-def ensure_matplotlib():
-    try:
-        import matplotlib.pyplot as plt  # noqa: F401
-        import numpy as np  # noqa: F401
-        import pandas as pd  # noqa: F401
-        from matplotlib.backends.backend_pdf import PdfPages  # noqa: F401
-    except Exception:  # pragma: no cover
-        subprocess.check_call(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "install",
-                "--quiet",
-                "matplotlib",
-                "pandas",
-                "numpy",
-            ]
-        )
-
-
-def run_cli(args):
-    out = subprocess.check_output(args, text=True).strip()
-    return out
-
-
-def price_heston_cli(cli_path, row, calib):
-    args = [
-        cli_path,
-        "heston",
-        str(calib["kappa"]),
-        str(calib["theta"]),
-        str(calib["sigma"]),
-        str(calib["rho"]),
-        str(calib["v0"]),
-        str(row["spot"]),
-        str(row["strike"]),
-        str(row["rate"]),
-        str(row["q"]),
-        str(row["maturity_years"]),
-        "0",
-        "1",
-        "0",
-        "--analytic",
-    ]
-    try:
-        return float(run_cli(args))
-    except Exception:
-        return float("nan")
-
-
-def build_error_heatmap(cli_path, options_csv, calib_json, out_png):
-    import matplotlib.pyplot as plt
-    import numpy as np
-    import pandas as pd
-
-    with open(calib_json, "r") as fh:
-        calib = json.load(fh)
-
-    df = pd.read_csv(options_csv)
-    df = df[(df["maturity_years"] > 1 / 365.0) & (df["mid"] > 0)]
-    df["moneyness"] = df["strike"] / df["spot"]
-    # model price
-    df["model"] = df.apply(lambda r: price_heston_cli(cli_path, r, calib), axis=1)
-    # parity for puts
-    df.loc[df["call_put"] == "put", "model"] = (
-        df.loc[df["call_put"] == "put", "model"]
-        - df.loc[df["call_put"] == "put", "spot"]
-        * np.exp(
-            -df.loc[df["call_put"] == "put", "q"]
-            * df.loc[df["call_put"] == "put", "maturity_years"]
-        )
-        + df.loc[df["call_put"] == "put", "strike"]
-        * np.exp(
-            -df.loc[df["call_put"] == "put", "rate"]
-            * df.loc[df["call_put"] == "put", "maturity_years"]
-        )
-    )
-    df["err_bps"] = 1e4 * (df["model"] - df["mid"]) / df["spot"]
-
-    # pivot into heatmap grid
-    m_bins = np.linspace(0.7, 1.3, 25)
-    t_bins = np.linspace(df["maturity_years"].min(), df["maturity_years"].max(), 20)
-    H = np.full((len(t_bins) - 1, len(m_bins) - 1), np.nan)
-    for i in range(len(t_bins) - 1):
-        for j in range(len(m_bins) - 1):
-            cell = df[
-                (df["maturity_years"] >= t_bins[i])
-                & (df["maturity_years"] < t_bins[i + 1])
-                & (df["moneyness"] >= m_bins[j])
-                & (df["moneyness"] < m_bins[j + 1])
-            ]
-            if not cell.empty:
-                H[i, j] = cell["err_bps"].mean()
-
-    fig, ax = plt.subplots(figsize=(7, 4))
-    im = ax.imshow(
-        H,
-        aspect="auto",
-        origin="lower",
-        extent=[m_bins[0], m_bins[-1], t_bins[0], t_bins[-1]],
-        cmap="coolwarm",
-    )
-    ax.set_xlabel("Moneyness K/S")
-    ax.set_ylabel("Maturity (years)")
-    ax.set_title("Heston price error (bps)")
-    cbar = plt.colorbar(im, ax=ax)
-    cbar.set_label("bps")
-    plt.tight_layout()
-    plt.savefig(out_png, dpi=200)
-    plt.close(fig)
-
-
-def build_iv_surface(options_csv, out_png):
-    import matplotlib.pyplot as plt
-    import numpy as np
-    import pandas as pd
-
-    # derive IV via bisection on call parity
-    def bs_call(S, K, r, q, sigma, T):
-        if T <= 0 or sigma <= 0:
-            return max(0.0, S * np.exp(-q * T) - K * np.exp(-r * T))
-        d1 = (np.log(S / K) + (r - q + 0.5 * sigma * sigma) * T) / (sigma * np.sqrt(T))
-        d2 = d1 - sigma * np.sqrt(T)
-        from math import erf, sqrt
-
-        N1 = 0.5 * (1 + erf(d1 / np.sqrt(2)))
-        N2 = 0.5 * (1 + erf(d2 / np.sqrt(2)))
-        return S * np.exp(-q * T) * N1 - K * np.exp(-r * T) * N2
-
-    def iv_from_price(S, K, r, q, T, price):
-        lo, hi = 1e-6, 5.0
-        for _ in range(50):
-            mid = 0.5 * (lo + hi)
-            val = bs_call(S, K, r, q, mid, T)
-            if val > price:
-                hi = mid
-            else:
-                lo = mid
-        return 0.5 * (lo + hi)
-
-    df = pd.read_csv(options_csv)
-    df = df[(df["maturity_years"] > 1 / 365.0) & (df["mid"] > 0)]
-    rows = []
-    for _, r in df.iterrows():
-        S = r["spot"]
-        K = r["strike"]
-        rr = r["rate"]
-        qq = r["q"]
-        T = r["maturity_years"]
-        P = r["mid"]
-        if r["call_put"] == "put":
-            P = P + S * np.exp(-qq * T) - K * np.exp(-rr * T)
-        iv = iv_from_price(S, K, rr, qq, T, P)
-        rows.append({"moneyness": K / S, "T": T, "iv": iv})
-    ivdf = pd.DataFrame(rows)
-    fig, ax = plt.subplots(figsize=(7, 4))
-    sc = ax.scatter(ivdf["moneyness"], ivdf["T"], c=ivdf["iv"], cmap="viridis", s=10)
-    ax.set_xlabel("K/S")
-    ax.set_ylabel("T (years)")
-    ax.set_title("Market IV surface (scatter)")
-    cbar = plt.colorbar(sc, ax=ax)
-    cbar.set_label("implied vol")
-    plt.tight_layout()
-    plt.savefig(out_png, dpi=200)
-    plt.close(fig)
-
-
-def build_param_series(series_csv, out_png):
-    import matplotlib.pyplot as plt
-    import pandas as pd
-
-    df = pd.read_csv(series_csv)
-    if "date" in df.columns:
-        df["date"] = pd.to_datetime(df["date"])
-        df = df.sort_values("date")
-    fig, axes = plt.subplots(3, 2, figsize=(10, 6))
-    axes = axes.flatten()
-    keys = ["kappa", "theta", "sigma", "rho", "v0", "cost"]
-    for ax, k in zip(axes, keys):
-        if k in df.columns:
-            ax.plot(df["date"] if "date" in df.columns else range(len(df)), df[k])
-            ax.set_title(k)
-    plt.tight_layout()
-    plt.savefig(out_png, dpi=200)
-    plt.close(fig)
+from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 def build_var_plot(returns_csv, out_png, alpha=0.99):
-    from decimal import Decimal
-
-    import matplotlib.pyplot as plt
-    from risk_backtest import WINDOW as window
+    """Draw the series, retaining the warm-up view for short inputs."""
     from risk_backtest import rolling_forecasts
 
-    df = rolling_forecasts(returns_csv, alpha)
+    count, tests = _draw(rolling_forecasts(returns_csv, alpha), out_png, alpha)
+    if tests:
+        print(count, tests)
+
+
+def _draw(df, out_png, alpha):
+    import matplotlib.pyplot as plt
+    from matplotlib.ticker import PercentFormatter
+    from risk_backtest import WINDOW as window
+
     confidence = f"{Decimal(str(alpha)):%}"
     exc_seq = [int(x) for x in df["exc"].iloc[window:]]
     stats = None
@@ -241,24 +52,27 @@ def build_var_plot(returns_csv, out_png, alpha=0.99):
             stats = qp.kupiec_christoffersen(exc_seq, alpha)
     if exc_seq:
         df = df.iloc[window:]  # Compare losses only where a forecast exists.
-    fig, ax = plt.subplots(figsize=(8, 3))
+    fig, ax = plt.subplots(figsize=(8, 3.5))
     point = "o" if len(df) == 1 else None
     ax.plot(
         df["var"],
         marker=point,
+        markerfacecolor="none",
+        markersize=9,
+        markeredgewidth=1.5,
         color="#185891",
-        linewidth=1.5,
+        linewidth=1.7,
         zorder=2.5,
         label=f"{confidence} VaR",
     )
-    ax.plot(-df["ret"], marker=point, color="#8896a5", linewidth=1, label="Loss")
+    ax.plot(-df["ret"], marker=point, color="#647485", linewidth=1, label="Loss")
     ax.scatter(
         df.index[df["exc"] == 1.0],
-        -df["ret"][df["exc"] == 1.0],
+        -df.loc[df["exc"] == 1.0, "ret"],
         color="#b53022",
-        s=18,
+        s=26,
         zorder=3,
-        label="Exceptions",
+        label="Exceptions" if any(exc_seq) else "_nolegend_",
     )
     ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1), ncol=3, frameon=False)
     ax.set_title(
@@ -269,78 +83,92 @@ def build_var_plot(returns_csv, out_png, alpha=0.99):
         ),
         pad=28,
     )
-    ax.xaxis.get_major_locator().set_params(integer=True)
-    ax.set_xlabel("Observation index")
-    ax.set_ylabel("Loss (return units)")
-    plt.tight_layout()
-    plt.savefig(out_png, dpi=200)
-    plt.close(fig)
+    if len(df) == 1:
+        ax.set_xticks(df.index)
+    else:
+        ax.xaxis.get_major_locator().set_params(integer=True)
+    ax.set_xlabel("Session index")
+    ax.set_ylabel("Loss (−return)")
+    ax.yaxis.set_major_formatter(PercentFormatter(1.0))
+    ax.set_axisbelow(True)
+    ax.grid(axis="y", alpha=0.25)
+    ax.spines[["top", "right"]].set_visible(False)
+    try:
+        plt.tight_layout()
+        plt.savefig(out_png, dpi=180)
+    finally:
+        plt.close(fig)
+
+    if len(exc_seq) == 1:
+        outcome = "exceeded" if exc_seq[0] else "did not exceed"
+        count = f"The loss {outcome} the {confidence} VaR."
+    else:
+        count = (
+            f"Loss exceeded the {confidence} VaR in "
+            f"{sum(exc_seq)} of {len(exc_seq)} sessions."
+        )
+    tests = None
     if stats is not None:
-        print(
-            f"{stats.N} of {stats.T} losses exceeded the {confidence} VaR. "
+        tests = (
             f"Asymptotic tests give frequency p={stats.p_pof:.3g}, "
             f"independence p={stats.p_ind:.3g}, combined p={stats.p_cc:.3g}."
         )
+    return count, tests
 
 
-def stitch_pdf(artifacts_dir, images, pdf_name):
-    import matplotlib.pyplot as plt
-    from matplotlib.backends.backend_pdf import PdfPages
-
-    pdf_path = os.path.join(artifacts_dir, pdf_name)
-    with PdfPages(pdf_path) as pdf:
-        rows = 2
-        cols = 2
-        fig, axes = plt.subplots(rows, cols, figsize=(11.0, 8.5))
-        axes = axes.flatten()
-        for ax, img in zip(axes, images):
-            if not os.path.exists(img):
-                continue
-            im = plt.imread(img)
-            ax.imshow(im)
-            ax.axis("off")
-        pdf.savefig(fig)
-        plt.close(fig)
-    print("wrote", pdf_path)
-
-
-def main():
-    ensure_matplotlib()
-    import pandas as pd
-
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--options_csv", required=True)
-    ap.add_argument("--calib_json", required=True)
-    ap.add_argument("--returns_csv", required=True)
-    ap.add_argument(
-        "--alpha", type=float, default=0.99, help="One-day VaR confidence level"
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        allow_abbrev=False,
     )
-    ap.add_argument("--artifacts_dir", default=str(ARTIFACTS_ROOT))
-    ap.add_argument("--cli", default=os.path.join("build", "quant_cli"))
-    ap.add_argument("--series_csv", required=False)
-    args = ap.parse_args()
+    parser.add_argument("--returns-csv", "--returns_csv", type=Path, required=True)
+    parser.add_argument(
+        "--alpha", type=float, default=0.99, help="VaR confidence (default 0.99)"
+    )
+    destination = parser.add_mutually_exclusive_group(required=True)
+    destination.add_argument("--output-png", type=Path, help="Write the chart here.")
+    destination.add_argument(
+        "--artifacts-dir",
+        "--artifacts_dir",
+        type=Path,
+        help="Write var_backtest.png in this directory.",
+    )
+    args = parser.parse_args(argv)
+    target = args.output_png or args.artifacts_dir / "var_backtest.png"
+    if target.suffix.lower() != ".png":
+        parser.error("Choose a PNG destination ending in .png")
+    try:
+        from risk_backtest import WINDOW, rolling_forecasts
 
-    os.makedirs(args.artifacts_dir, exist_ok=True)
-    heatmap = os.path.join(args.artifacts_dir, "heston_error_heatmap.png")
-    build_error_heatmap(args.cli, args.options_csv, args.calib_json, heatmap)
+        if target.exists() and target.samefile(args.returns_csv):
+            parser.error("Choose an output file different from the returns CSV")
+        df = rolling_forecasts(args.returns_csv, args.alpha)
+        if len(df) <= WINDOW:
+            parser.error(
+                f"Supply {WINDOW} prior returns and at least one observation to score"
+            )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # A failed render must leave a previous chart intact.
+        with TemporaryDirectory(dir=target.parent) as scratch:
+            chart = Path(scratch) / "var.png"
+            count, tests = _draw(df, chart, args.alpha)
+            chart.replace(target)
+    except (OSError, ValueError, ArithmeticError, RuntimeError, ImportError) as exc:
+        parser.error(str(exc))
 
-    var_png = os.path.join(args.artifacts_dir, "var_backtest.png")
-    build_var_plot(args.returns_csv, var_png, args.alpha)
-
-    iv_png = os.path.join(args.artifacts_dir, "iv_surface.png")
-    build_iv_surface(args.options_csv, iv_png)
-
-    series_png = None
-    if args.series_csv:
-        series_png = os.path.join(args.artifacts_dir, "heston_params.png")
-        build_param_series(args.series_csv, series_png)
-
-    # stitch
-    images = [heatmap, var_png, iv_png]
-    if series_png:
-        images.append(series_png)
-    stitch_pdf(args.artifacts_dir, images[:4], "onepager.pdf")
+    print(count)
+    if tests:
+        print(tests, "Sparse transitions can make these p-values unreliable.")
+    elif len(df) == WINDOW + 1:
+        print("The independence test requires at least two forecasts.")
+    else:
+        print("Build pyquant_pricer from this checkout to include coverage tests.")
+    print("Wrote", target)
 
 
 if __name__ == "__main__":
+    import os
+
+    os.environ.setdefault("MPLBACKEND", "Agg")
     main()

@@ -1,5 +1,21 @@
 # Progress Log
 
+## 2026-12-30
+
+[Ticket 105](docs/tickets/ticket-105_heston-pricing.md) corrects
+the reversed Heston call prices and the variance draw. The
+[pricing comparison](docs/Results.md#heston-prices-across-strikes)
+checks neighboring strikes and the [simulation](docs/Validation.md#the-size-of-a-time-step)
+repeats each grid across seeds. Adding full truncation to the
+existing Euler comparison closes most of the base-case gap at
+64 steps. The original two-method estimates are unchanged by
+adding this comparison.
+
+The standalone [fit](data/README.md) checks parameter bounds, prices
+calls and puts and retains the option side in the output. The
+[run record](docs/agent_runs/20261230_000420_ticket-105_heston-pricing/RESULTS.md) gives the earlier failures,
+the numerical limits and the inputs for the new checks.
+
 ## 2026-12-29
 
 [Ticket 104](docs/tickets/ticket-104_sampling-and-risk.md) traced

@@ -4,15 +4,16 @@
 import io
 import math
 import sys
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import matplotlib.pyplot as plt
 import pyquant_pricer as qp
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from report import build_var_plot
+from report import build_var_plot, main
 from risk_backtest import kupiec_pvalue, rolling_forecasts
 
 
@@ -108,6 +109,36 @@ def test_coverage_and_inputs():
     assert flat["exc"].iloc[-1] == 0  # A tie is not a breach.
 
 
+def test_report_cli():
+    with TemporaryDirectory() as tmp:
+        source = Path(tmp) / "returns.csv"
+        chart = Path(tmp) / "results" / "loss.png"
+        warmup = "ret\n" + "0.01\n-0.01\n" * 125
+        source.write_text(warmup + "-0.02\n0\n-0.03\n0\n0.01\n")
+        args = ["--returns-csv", str(source), "--output-png", str(chart)]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            main(args + ["--alpha", "0.95"])
+        assert "95% VaR in 2 of 5 sessions" in output.getvalue()
+        original = chart.read_bytes()
+        assert original.startswith(b"\x89PNG\r\n\x1a\n")
+        assert list(chart.parent.iterdir()) == [chart]
+
+        # There is no scored observation in the first 250 rows.
+        source.write_text(warmup)
+        errors = io.StringIO()
+        with redirect_stderr(errors):
+            try:
+                main(args)
+            except SystemExit as exc:
+                assert exc.code == 2
+            else:
+                raise AssertionError("The CLI accepted a warm-up window alone")
+        assert "at least one observation to score" in errors.getvalue()
+        assert chart.read_bytes() == original
+
+
 if __name__ == "__main__":
     test_var_report()
     test_coverage_and_inputs()
+    test_report_cli()
