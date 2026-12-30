@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,6 +19,7 @@ from pathlib import Path
 from typing import Dict
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
 ARTIFACTS = REPO_ROOT / "docs" / "artifacts"
 JSON_OUT = ARTIFACTS / "metrics_summary.json"
 MD_OUT = ARTIFACTS / "metrics_summary.md"
@@ -244,6 +247,160 @@ def assert_current_results_matches_snapshot(summary: Dict) -> None:
     )
 
 
+def assert_price_highlight(markdown: str, summary: Dict) -> None:
+    """Both price errors must be visible as complete GitHub Markdown cells."""
+    if '<a name="tri-engine-agreement"></a>' not in markdown:
+        raise AssertionError("The archived guide links to this comparison")
+    metrics = summary["metrics"]["tri_engine_agreement"]["metrics"]
+    for method, field in [
+        ("Monte Carlo", "max_abs_error_mc"),
+        ("Finite differences", "max_abs_error_pde"),
+    ]:
+        expected = f"| {method} | {metrics[field]:.6g} |"
+        if markdown.splitlines().count(expected) != 1:
+            raise AssertionError(f"Missing or split row for {method}")
+
+
+def test_report_details() -> None:
+    import generate_metrics_summary as report
+    import pandas as pd
+
+    # The reporting path must distinguish a missing error bar from a genuine miss.
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = Path(tmpdir) / "prices.csv"
+        header = "bs_price,mc_price,pde_price"
+        for suffix, detail in [
+            ("", "without Monte Carlo standard errors"),
+            (",mc_std_error", "1 of 2 cases"),
+        ]:
+            lines = ["2,2,2", "2,4,2"]
+            if suffix:
+                lines = [line + ",0.5" for line in lines]
+            path.write_text("\n".join([header + suffix, *lines]))
+            block = report.tri_engine_metrics(path)
+            data = {"metrics": {"tri_engine_agreement": block}, "generated_at": "test"}
+            rendered = report.render_markdown(data)
+            if detail not in rendered:
+                raise AssertionError("Wrong reporting of a Monte Carlo interval")
+            assert_price_highlight(rendered, data)
+        for bad in ["", "-1", "nan", "inf", "unknown"]:
+            path.write_text(header + ",mc_std_error\n2,2,2," + bad + "\n")
+            if report.tri_engine_metrics(path)["status"] != "parse_error":
+                raise AssertionError("A bad standard error became an interval miss")
+        path.write_text(header + "\n2,,2\n")
+        if report.tri_engine_metrics(path)["status"] != "parse_error":
+            raise AssertionError("The missing Monte Carlo price was ignored")
+
+    for rows in [
+        None,
+        pd.DataFrame(),
+        pd.DataFrame({"source_today": ["sample"]}),
+        pd.DataFrame({"source_today": ["sample"], "source_next": [None]}),
+        pd.DataFrame({"source_today": ["sample"], "source_next": [""]}),
+    ]:
+        if report._wrds_bundle_label(rows) != "source unverified":
+            raise AssertionError("Missing provenance was presented as sample data")
+    mixed = pd.DataFrame({"source_today": ["sample"], "source_next": ["cache"]})
+    if not report._wrds_bundle_label(mixed).startswith("mixed ("):
+        raise AssertionError("Mixed input was reduced to a single source")
+
+    # Values in this block exercise decimal conversion only.
+    block = {
+        "bundle": "local WRDS stash",
+        "pricing": {"metrics": {"median_iv_rmse_volpts_vega_wt": 0.002}},
+    }
+    if "0.2 volatility points" not in " ".join(report._inputs(block)):
+        raise AssertionError("The reported volatility unit is wrong")
+
+    snapshot = load_json(JSON_OUT)
+    markdown = report.render_markdown(snapshot)
+    assert_price_highlight(markdown, snapshot)
+    if "January 2026 archive" not in markdown or "by construction" not in markdown:
+        raise AssertionError("Missing date or projection assumption")
+    if "sampling uncertainty for one price" not in markdown:
+        raise AssertionError("Missing interval scope")
+    for line in markdown.splitlines():
+        if line.startswith("|") and ("{" in line or "}" in line):
+            raise AssertionError("A Python dictionary leaked into a report cell")
+    snapshot["metrics"]["ql_parity"] = {"status": "missing"}
+    if "A required input is missing." not in report.render_markdown(snapshot):
+        raise AssertionError("Missing result hidden in the report")
+
+    # Only the native protocol uses antithetic pair counts. Deliberately supply
+    # its rows in reverse order to check the labels against their values.
+    legacy = {"status": "ok"}
+    for variant in [legacy, dict(legacy, protocol="legacy")]:
+        snapshot["metrics"]["benchmarks"] = variant
+        if "Use the current native benchmark" not in report.render_markdown(snapshot):
+            raise AssertionError("A legacy counter became a new speed measurement")
+    snapshot["manifest_git_sha"] = None
+    snapshot["metrics"]["benchmarks"] = {
+        "status": "ok",
+        "protocol": report.native.PROTOCOL,
+        "throughput": [{"threads": 1, "pairs_per_sec": 1000000, "real_time_ms": 1000}],
+        "replicates": [
+            {
+                "payoff": payoff,
+                "steps": steps,
+                "method": method,
+                "price": 1 if method == "PRNG" else 2,
+                "std_error": 0.1,
+                "real_time_ms": 8,
+            }
+            for payoff, steps in report.native.STEPS.items()
+            for method in reversed(report.native.METHODS)
+        ],
+    }
+    native = report.render_markdown(snapshot)
+    if native.count("| Price | 1 | 2 |") != 3 or "January 2026 archive" in native:
+        raise AssertionError("Native prices or run identity changed")
+
+
+def test_invalid_report_keeps_prior_files() -> None:
+    import generate_metrics_summary as report
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        for item in report.REQUIRED_ARTIFACTS:
+            rel = item.relative_path
+            source = (
+                REPO_ROOT / "data" / "regression" / rel
+                if rel.parent == Path("wrds")
+                else ARTIFACTS / rel
+            )
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, root / rel)
+        bad = root / "tri_engine_agreement.csv"
+        bad.write_text("bs_price,mc_price,pde_price,mc_std_error\n2,2,2,-1\n")
+        manifest = root / "manifest.json"
+        prior = {
+            manifest: b"{}\n",
+            root / "metrics_summary.md": b"Earlier report",
+            root / "metrics_summary.json": b"{}\n",
+        }
+        for name, data in prior.items():
+            name.write_bytes(data)
+        q = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "scripts" / "generate_metrics_summary.py"),
+                "--artifacts",
+                str(root),
+                "--manifest",
+                str(manifest),
+            ],
+            cwd=REPO_ROOT,
+            env=dict(os.environ, QUANT_MANIFEST_PATH=str(manifest)),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if not q.returncode or "negative Monte Carlo standard error" not in q.stderr:
+            raise AssertionError(f"Expected a rejected standard error. Got {q.stderr}")
+        if any(name.read_bytes() != data for name, data in prior.items()):
+            raise AssertionError("A failed check replaced earlier outputs")
+
+
 def test_snapshot_outputs_exist_and_parse() -> None:
     if not JSON_OUT.exists() or not MD_OUT.exists():
         raise AssertionError(
@@ -256,10 +413,9 @@ def test_snapshot_outputs_exist_and_parse() -> None:
         run_snapshot(tmp)
         summary = load_json(tmp / "metrics_summary.json")
         assert_status_blocks(summary)
-        if (
-            "sample bundle regression harness"
-            not in (tmp / "metrics_summary.md").read_text()
-        ):
+        markdown = (tmp / "metrics_summary.md").read_text(encoding="utf-8")
+        assert_price_highlight(markdown, summary)
+        if "sample bundle regression harness" not in markdown:
             raise AssertionError("Missing regression label")
         block = summary["metrics"]["wrds"]
         if (
@@ -280,4 +436,6 @@ def test_snapshot_outputs_exist_and_parse() -> None:
 
 
 if __name__ == "__main__":
+    test_report_details()
+    test_invalid_report_keeps_prior_files()
     test_snapshot_outputs_exist_and_parse()

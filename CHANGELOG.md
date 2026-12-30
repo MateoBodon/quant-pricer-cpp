@@ -11,6 +11,11 @@
 
 ## Unreleased
 
+- The [validation guide](docs/ValidationHighlights.md) compares four
+  strikes. New reports show both errors, explain the sampling assumptions
+  and identify incomplete source labels. If a required comparison fails,
+  the generator stops before replacing earlier reports.
+
 - Reprice Heston contracts from earlier builds. The fixed integration
   rule could reverse [call prices across strikes](docs/Results.md#heston-prices-across-strikes).
   The library now bounds the Fourier tail separately. Batch failures

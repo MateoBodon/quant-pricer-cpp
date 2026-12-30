@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import re
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -291,6 +293,22 @@ def tri_engine_metrics(path: Path) -> Dict[str, Any]:
         missing = ",".join(sorted(required - set(df.columns)))
         return _status_block("parse_error", path, reason=f"missing columns: {missing}")
 
+    # Never count an unavailable price or uncertainty as a missed interval.
+    numeric = ["bs_price", "mc_price", "pde_price"]
+    if "mc_std_error" in df.columns:
+        numeric.append("mc_std_error")
+    values = df[numeric].apply(pd.to_numeric, errors="coerce")
+    if values.empty or not np.isfinite(values.to_numpy(dtype=float)).all():
+        return _status_block(
+            "parse_error",
+            path,
+            reason="expected finite prices and any supplied standard errors",
+        )
+    if "mc_std_error" in values and (values["mc_std_error"] < 0).any():
+        return _status_block(
+            "parse_error", path, reason="negative Monte Carlo standard error"
+        )
+    df = values
     mc_error = np.abs(df["mc_price"] - df["bs_price"])
     pde_error = np.abs(df["pde_price"] - df["bs_price"])
     metrics: Dict[str, Any] = {
@@ -527,21 +545,15 @@ def benchmark_metrics(root: Path) -> Dict[str, Any]:
 
 
 def _wrds_bundle_label(pricing_df: pd.DataFrame | None) -> str:
-    if pricing_df is None:
-        return "sample bundle regression harness"
-    if (
-        "source_today" not in pricing_df.columns
-        or "source_next" not in pricing_df.columns
-    ):
-        return "sample bundle regression harness"
-    sources = set(
-        str(val)
-        for val in pd.concat([pricing_df["source_today"], pricing_df["source_next"]])
-        .dropna()
-        .unique()
-    )
-    if not sources:
-        return "sample bundle regression harness"
+    labels = ["source_today", "source_next"]
+    if pricing_df is None or pricing_df.empty or not set(labels).issubset(pricing_df):
+        return "source unverified"
+    data = pricing_df[labels]
+    if data.isna().any().any():
+        return "source unverified"
+    sources = {str(value) for value in data.to_numpy().flat}
+    if not sources <= {"sample", "wrds", "local", "cache"}:
+        return "source unverified"
     if sources == {"sample"}:
         return "sample bundle regression harness"
     if sources == {"local"}:
@@ -565,7 +577,7 @@ def wrds_metrics(root: Path) -> Dict[str, Any]:
 
     pricing_df, pricing_err = _safe_load_csv(pricing_path)
     if pricing_df is None:
-        blocks["bundle"] = "sample bundle regression harness"
+        blocks["bundle"] = _wrds_bundle_label(None)
         blocks["pricing"] = _status_block(
             "missing" if pricing_err == "file not found" else "parse_error",
             pricing_path,
@@ -636,68 +648,121 @@ def wrds_metrics(root: Path) -> Dict[str, Any]:
 
 
 def _fmt(value: Any) -> str:
-    if value is None:
-        return "—"
-    if isinstance(value, float):
-        return f"{value:.6g}"
-    return str(value)
+    if value is None or not math.isfinite(value):
+        return "unavailable"
+    return f"{value:.6g}"
 
 
-def _highlights(name: str, block: Dict[str, Any]) -> str:
-    if block.get("status") != "ok":
-        return block.get("reason", "not available")
+def _label(value: str) -> str:
+    """Keep table separators, links, markup and line breaks out of data labels."""
+    return re.sub(r"[^\w .()/+-]+", " ", value).strip().capitalize() or "Unspecified"
 
-    metrics = block.get("metrics", {})
-    if name == "tri_engine_agreement":
-        return (
-            f"max|MC-BS|={_fmt(metrics.get('max_abs_error_mc'))}, "
-            f"max|PDE-BS|={_fmt(metrics.get('max_abs_error_pde'))}, "
-            f"MC CI covers BS={metrics.get('mc_ci_covers_bs')}"
-        )
-    if name == "qmc_vs_prng_equal_time":
-        overall = metrics.get("rmse_ratio_overall_median")
-        payoffs = metrics.get("payoffs", {})
-        payoff_bits = [
-            f"{p}: med={_fmt(info.get('rmse_ratio_median'))}"
-            for p, info in payoffs.items()
+
+def _prices(m: Dict[str, Any]) -> list[str]:
+    rows = m["rows"]
+    lines = [
+        "Both methods use Black–Scholes as the reference. "
+        "Each row reports the largest absolute error in price units.",
+        "",
+        "| Method | Largest error |",
+        "| --- | ---: |",
+        f"| Monte Carlo | {_fmt(m['max_abs_error_mc'])} |",
+        f"| Finite differences | {_fmt(m['max_abs_error_pde'])} |",
+    ]
+    share = m.get("mc_ci_coverage_fraction")
+    if share is None:
+        return lines + [
+            "",
+            "The input gives prices without Monte Carlo standard errors.",
         ]
-        payoff_str = ", ".join(payoff_bits)
-        return f"Projected ratio of sampling deviations {_fmt(overall)} ({payoff_str})"
-    if name == "pde_order":
-        return (
-            f"slope={_fmt(metrics.get('slope'))}, "
-            f"rmse_finest={_fmt(metrics.get('rmse_finest'))}"
-        )
-    if name == "ql_parity":
-        return (
-            f"max diff={_fmt(metrics.get('max_abs_diff_cents_overall'))} cents, "
-            f"median={_fmt(metrics.get('median_abs_diff_cents_overall'))} cents, "
-            f"p95={_fmt(metrics.get('p95_abs_diff_cents_overall'))} cents"
-        )
-    if name == "benchmarks":
-        if block.get("protocol") == native.PROTOCOL:
-            base = block["throughput"][0]["pairs_per_sec"] / 1e6
-            return f"{base:.3g} million antithetic pairs per second on one thread"
-        mc_block = block.get("mc_paths", {})
-        mc_metrics = mc_block.get("metrics", {}) if isinstance(mc_block, dict) else {}
-        return (
-            f"Archived counter labelled paths/sec (1 thread)={_fmt(mc_metrics.get('paths_per_sec_1t'))}, "
-            f"eff@max={_fmt(mc_metrics.get('efficiency_max_threads'))}"
-        )
-    if name == "wrds":
-        pricing = (
-            block.get("pricing", {}).get("metrics", {})
-            if isinstance(block.get("pricing"), dict)
-            else {}
-        )
-        bundle = block.get("bundle", "bundle")
-        return f"median iv_rmse={_fmt(pricing.get('median_iv_rmse_volpts_vega_wt'))} ({bundle})"
-    return "ok"
+    return lines + [
+        "",
+        f"The Black–Scholes price was within 1.96 reported standard errors of the "
+        f"Monte Carlo estimate in {round(share*rows)} of {rows} cases. "
+        "Each interval describes sampling uncertainty for one price.",
+    ]
+
+
+def _sampling(m: Dict[str, Any]) -> list[str]:
+    lines = [
+        "The Python projection divides the standard deviation of the pseudorandom "
+        "estimates by that of the Sobol estimates at the same time budget. "
+        "A ratio above one means the Sobol estimates vary less. "
+        "Neither estimate of dispersion measures pricing bias.",
+        "",
+        "Both projections assume the standard deviation falls with the inverse square "
+        "root of the budget. The ratio therefore repeats across budgets by construction.",
+        "",
+        "| Payoff | Median ratio across budgets |",
+        "| --- | ---: |",
+    ]
+    for payoff, row in sorted(m["payoffs"].items()):
+        lines.append(f"| {_label(payoff)} | {_fmt(row['rmse_ratio_median'])} |")
+    return lines
+
+
+def _grid(m: Dict[str, Any]) -> list[str]:
+    grid = f"{m['nodes_finest']} nodes"
+    if m.get("timesteps_finest") is not None:
+        grid += f" and {m['timesteps_finest']} time steps"
+    return [
+        f"The finest grid with a positive error used {grid}. Its absolute price error "
+        f"was {_fmt(m['rmse_finest'])}.",
+        "",
+        f"The slope of log error against log node count was {_fmt(m['slope'])} "
+        f"across {m['rows']} positive errors. When the space and time grids change "
+        "together, the slope reflects both refinements.",
+    ]
+
+
+def _parity(m: Dict[str, Any]) -> list[str]:
+    lines = [
+        f"Across {m['rows']} comparisons, the median absolute price difference was "
+        f"{_fmt(m['median_abs_diff_cents_overall'])} cents.",
+        "",
+        "| Contract | Largest gap (cents) |",
+        "| --- | ---: |",
+    ]
+    for category, row in sorted(m["by_category"].items()):
+        lines.append(f"| {_label(category)} | {_fmt(row['max_abs_diff_cents'])} |")
+    lines.extend(
+        [
+            "",
+            "Check expiry dates before interpreting a price gap. A rounded day count "
+            "can change the time to expiry even when both contracts have the same quoted tenor.",
+        ]
+    )
+    return lines
+
+
+def _inputs(block: Dict[str, Any]) -> list[str]:
+    label = block.get("bundle", "source unverified")
+    if label == "sample bundle regression harness":
+        return [
+            "The dates identify model-generated test cases. The JSON file labels "
+            "the sample as `sample bundle regression harness`."
+        ]
+    if label not in ("local WRDS stash", "live WRDS", "WRDS cache"):
+        if isinstance(label, str) and label.startswith("mixed ("):
+            return [
+                "The pricing rows combine sources. The pooled error cannot describe any one source."
+            ]
+        return [
+            "The pricing rows lack complete source labels. Identify the underlying data before interpreting the errors."
+        ]
+    pricing = block["pricing"]["metrics"]
+    rmse = pricing.get("median_iv_rmse_volpts_vega_wt")
+    if rmse is None or not math.isfinite(rmse):
+        return ["The pricing rows have no finite median volatility error."]
+    return [
+        f"The pricing table identifies its source as {label}. "
+        f"The median vega-weighted root mean squared error in implied volatility "
+        f"was {_fmt(100*rmse)} volatility points. The JSON file stores volatility as a decimal."
+    ]
 
 
 def _render_benchmarks(block: Dict[str, Any]) -> list[str]:
     lines = [
-        "",
         "The throughput test prices a one-step European call with one million antithetic pairs.",
         "",
         "| Threads | Pairs per second | Elapsed (ms) |",
@@ -714,88 +779,86 @@ def _render_benchmarks(block: Dict[str, Any]) -> list[str]:
             "The standard error measures uncertainty in the mean across seeds or digital shifts. "
             "It cannot detect a bias shared by every run.",
             "",
-            "| Call | Method | Steps | Price | Standard error | Time for 16 runs (ms) |",
-            "| --- | --- | ---: | ---: | ---: | ---: |",
+            "Time covers all 16 runs. PRNG denotes pseudorandom sampling. Each Sobol run uses a digital shift.",
         ]
     )
-    for row in block["replicates"]:
-        method = "Pseudorandom" if row["method"] == "PRNG" else "Shifted Sobol"
-        payoff = "Down-and-out" if row["payoff"] == "Barrier" else row["payoff"]
-        lines.append(
-            f"| {payoff} | {method} | {row['steps']:.0f} | {row['price']:.7g} | {row['std_error']:.3g} | {row['real_time_ms']:.3g} |"
-        )
-    return lines + [""]
+    by_method = {(v["payoff"], v["method"]): v for v in block["replicates"]}
+    for payoff, steps in native.STEPS.items():
+        title = "Down-and-out" if payoff == "Barrier" else payoff
+        lines += [
+            "",
+            f"### {title} call, {steps} {'step' if steps==1 else 'steps'}",
+            "",
+            "| Quantity | PRNG | Sobol |",
+            "| --- | ---: | ---: |",
+        ]
+        for label, field, precision in [
+            ("Price", "price", ".7g"),
+            ("Std. error", "std_error", ".3g"),
+            ("Time (ms)", "real_time_ms", ".3g"),
+        ]:
+            prices = [
+                format(by_method[payoff, method][field], precision)
+                for method in native.METHODS
+            ]
+            lines.append(f"| {label} | {prices[0]} | {prices[1]} |")
+    return lines
 
 
 def render_markdown(summary: Dict[str, Any]) -> str:
-    lines = ["# Metrics Snapshot", ""]
-    lines.append(f"Generated at: {summary['generated_at']}")
-    lines.append(f"Artifacts root: {summary['artifacts_root']}")
-    if summary.get("manifest_git_sha"):
-        lines.append(f"Manifest git sha: {summary['manifest_git_sha']}")
-    protocols = summary.get("protocols") or {}
-    if protocols:
-        for name, record in protocols.items():
-            scenario = (
-                (record or {}).get("scenario_grid", {})
-                if isinstance(record, dict)
-                else {}
+    """Use comparable units within a table and keep the complete record in JSON."""
+    lines = ["# Option pricing checks"]
+    if summary.get("manifest_git_sha") == frozen_regression.RUN_SHA:
+        lines += [
+            "",
+            "The manifest points to the January 2026 archive. "
+            "Regenerating this report does not rerun the pricing models.",
+        ]
+    sections = [
+        ("tri_engine_agreement", "European calls", _prices),
+        ("pde_order", "Grid refinement", _grid),
+        ("ql_parity", "Comparison with QuantLib", _parity),
+        ("qmc_vs_prng_equal_time", "Sampling at a fixed time budget", _sampling),
+        ("benchmarks", "Simulation speed and uncertainty", None),
+        ("wrds", "Calibration inputs", None),
+    ]
+    for key, title, table in sections:
+        block = summary["metrics"].get(key)
+        if block is None:
+            continue
+        anchor = key.replace("_", "-")
+        lines += ["", f'<a name="{anchor}"></a>', "", f"## {title}", ""]
+        if block.get("status") != "ok":
+            message = (
+                "A required input is missing."
+                if block.get("status") == "missing"
+                else "A required input could not be read."
             )
-            tolerances = (
-                (record or {}).get("tolerances", {}) if isinstance(record, dict) else {}
-            )
-            scenario_sha = scenario.get("sha256")
-            tolerances_sha = tolerances.get("sha256")
+            lines.append(message + " Check the source and status in the JSON file.")
+        elif table:
+            lines.extend(table(block["metrics"]))
+        elif key == "wrds":
+            lines.extend(_inputs(block))
+        elif block.get("protocol") == native.PROTOCOL:
+            lines.extend(_render_benchmarks(block))
+        else:
             lines.append(
-                f"Protocol {name}: scenario_grid sha256={scenario_sha}, "
-                f"tolerances sha256={tolerances_sha}"
+                "The archived speed counter predates the correction to antithetic pair counts. "
+                "Use the current native benchmark for throughput in antithetic pairs per second."
             )
-    lines.append("")
-
-    lines.append("## Status overview")
-    lines.append("| Block | Status | Highlights |")
-    lines.append("| --- | --- | --- |")
-    for key, block in summary["metrics"].items():
-        label = key.replace("_", " ")
-        lines.append(f"| {label} | {block.get('status')} | {_highlights(key, block)} |")
-    lines.append("")
-
-    for key, block in summary["metrics"].items():
-        lines.append(f"### {key.replace('_', ' ').title()}")
-        if key == "benchmarks" and block.get("status") == "ok":
-            if block.get("protocol") == native.PROTOCOL:
-                lines.extend(_render_benchmarks(block))
-                continue
-            lines.extend(
-                [
-                    "",
-                    "These archived counters predate the correction to antithetic pair counts and Sobol estimates. Use the current native benchmark for comparisons.",
-                    "",
-                ]
-            )
-        if key == "qmc_vs_prng_equal_time":
-            lines.extend(
-                [
-                    "",
-                    "The original Python comparison scales variation across runs to a time budget. It does not measure error against a reference price.",
-                    "",
-                ]
-            )
-        lines.append(f"Status: {block.get('status')}")
-        if block.get("reason"):
-            lines.append(f"Reason: {block['reason']}")
-        metrics = block.get("metrics")
-        if metrics:
-            lines.append("")
-            lines.append("| Metric | Value |")
-            lines.append("| --- | --- |")
-            for m_key, value in metrics.items():
-                if isinstance(value, dict):
-                    nested = ", ".join(f"{k}={_fmt(v)}" for k, v in value.items())
-                    lines.append(f"| {m_key} | {nested} |")
-                else:
-                    lines.append(f"| {m_key} | {_fmt(value)} |")
-        lines.append("")
+    lines += [
+        "",
+        "## Source record",
+        "",
+        f"Snapshot timestamp `{summary['generated_at']}`.",
+    ]
+    commit = summary.get("manifest_git_sha")
+    if commit and re.fullmatch("[a-fA-F0-9]{7,64}", str(commit)):
+        lines += ["", f"Manifest revision `{commit}`."]
+    lines += [
+        "",
+        "The companion JSON file records input paths, available protocol identifiers and full-precision results.",
+    ]
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -898,6 +961,12 @@ def main() -> None:
         raise SystemExit(2)
 
     summary = build_summary(artifacts_root, manifest_path, wrds_parent=wrds_parent)
+    for key, block in summary["metrics"].items():
+        if block.get("status") != "ok":
+            problem = block.get("reason") or block.get("status")
+            raise SystemExit(
+                f"Cannot report {key} ({problem}). Prior outputs are unchanged."
+            )
     if json_out.exists():
         try:
             prior = json.loads(json_out.read_text())
@@ -908,11 +977,16 @@ def main() -> None:
         except Exception:
             pass
 
+    # Prepare both formats before replacing a previous report.
+    if json_out == md_out or manifest_path in {json_out, md_out}:
+        raise SystemExit("Choose distinct paths for the two reports and the manifest")
+    report = render_markdown(summary)
+    payload = json.dumps(summary, indent=2, sort_keys=True, allow_nan=False) + "\n"
     json_out.parent.mkdir(parents=True, exist_ok=True)
     md_out.parent.mkdir(parents=True, exist_ok=True)
 
-    json_out.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
-    md_out.write_text(render_markdown(summary))
+    json_out.write_text(payload, encoding="utf-8")
+    md_out.write_text(report, encoding="utf-8")
 
     if not args.skip_manifest:
         inputs: List[str | Path] = [

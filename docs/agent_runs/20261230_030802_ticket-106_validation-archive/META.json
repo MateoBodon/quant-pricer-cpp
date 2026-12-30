@@ -1,0 +1,25 @@
+{
+  "run_name": "20261230_030802_ticket-106_validation-archive",
+  "ticket_id": "ticket-106",
+  "recorded_at_utc": "2026-12-30T03:40:13+00:00",
+  "git_sha_before": "68224e1e3781d96dbe5dd18bfeee2f858e9377b0",
+  "git_sha_after": null,
+  "branch_name": "codex/ticket-106-validation-archive",
+  "author": "OpenAI Codex",
+  "status": "Four-strike calculation, report regression and input checks complete",
+  "release_artifacts_changed": false,
+  "sha256": {
+    "CHANGELOG.md": "d5c2003b95f203f8f64327ac6e3f4e5550ed5c29dabb4f5a8e23d2863a604785",
+    "PROGRESS.md": "d4d62c25ac85dcce7664bc9f138535e6137f56e7b0d186325a5c64baecf55063",
+    "docs/ValidationHighlights.md": "309f6c8ddf0c2e9b732e249302c0fdbe6f8cea075bd53932432bb85f25c8e6fa",
+    "docs/agent_runs/20261230_030802_ticket-106_validation-archive/COMMANDS.md": "d568588a429ad05189abfe40b1ca17198936f8de07dab6bf453eba1aa107d4b3",
+    "docs/agent_runs/20261230_030802_ticket-106_validation-archive/PROMPT.md": "6e6a64f56008f4abfbb02359732eb2e7bee7d16a670931038489516738b52480",
+    "docs/agent_runs/20261230_030802_ticket-106_validation-archive/RESULTS.md": "83b6894280193105440d34a608c121b0467c362bf0a9310da73ed9de64648009",
+    "docs/agent_runs/20261230_030802_ticket-106_validation-archive/SOURCES.md": "cd760b117abd22860215fa56514506bdaeda3f27daa4b6a05c0b4ddcf62185a6",
+    "docs/agent_runs/20261230_030802_ticket-106_validation-archive/TESTS.md": "9d7cad8444854445f93211eb6350126535d25453993a0a93832d7ab42ac9cf8a",
+    "docs/tickets/ticket-106_validation-archive.md": "98adbb474d5dd657eaa1acfd60dd520e76bc4ae09383d9e61fbb1d5550033713",
+    "project_state/KNOWN_ISSUES.md": "06b018fa8fc53fb115d72f960e9bd5a5be2274f349338b22d2f266d86226b9d6",
+    "scripts/generate_metrics_summary.py": "ce71d8453d6dcf4f3e8d76ade8d3a5ab2a99386657d938dc9d46da3f4f62c12c",
+    "tests/test_metrics_snapshot_fast.py": "05a537b0b5202dbdb7f009f2d750ee84c6647262d6a5ab013a2ef8b16601cc73"
+  }
+}
