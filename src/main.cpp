@@ -609,7 +609,7 @@ int main(int argc, char** argv) {
         };
 
         if (method == "bs") {
-            if (argc < 14) {
+            if (argc != 14) {
                 std::cerr
                     << "barrier bs <call|put> <up|down> <in|out> <S> <K> <B> <rebate> <r> <q> <sigma> <T>\n";
                 return 1;
@@ -618,17 +618,17 @@ int main(int argc, char** argv) {
                 quant::OptionType opt = parse_option(argv[3]);
                 bool up = parse_barrier_dir(argv[4]);
                 bool out = parse_barrier_style(argv[5]);
-                double S = std::atof(argv[6]);
-                double K = std::atof(argv[7]);
-                double B = std::atof(argv[8]);
-                double rebate = std::atof(argv[9]);
-                double r = std::atof(argv[10]);
-                double q = std::atof(argv[11]);
-                double sigma = std::atof(argv[12]);
-                double T = std::atof(argv[13]);
+                double S = parse_finite(argv[6]);
+                double K = parse_finite(argv[7]);
+                double B = parse_finite(argv[8]);
+                double rebate = parse_finite(argv[9]);
+                double r = parse_finite(argv[10]);
+                double q = parse_finite(argv[11]);
+                double sigma = parse_finite(argv[12]);
+                double T = parse_finite(argv[13]);
                 quant::BarrierSpec spec = build_spec(up, out, B, rebate);
                 double value = quant::bs::reiner_rubinstein_price(opt, spec, S, K, r, q, sigma, T);
-                std::cout << value << "\n";
+                std::cout << std::setprecision(std::numeric_limits<double>::max_digits10) << value << "\n";
             } catch (const std::exception& ex) {
                 std::cerr << ex.what() << "\n";
                 return 1;
@@ -693,7 +693,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (method == "pde") {
-            if (argc < 17) {
+            if (argc < 17 || argc > 18 || (argc == 18 && std::string_view(argv[17]) != "--json")) {
                 std::cerr << "barrier pde <call|put> <up|down> <in|out> <S> <K> <B> <rebate> <r> <q> <sigma> "
                              "<T> <space_nodes> <time_steps> <smax_mult> [--json]\n";
                 return 1;
@@ -702,17 +702,17 @@ int main(int argc, char** argv) {
                 quant::OptionType opt = parse_option(argv[3]);
                 bool up = parse_barrier_dir(argv[4]);
                 bool out = parse_barrier_style(argv[5]);
-                double S = std::atof(argv[6]);
-                double K = std::atof(argv[7]);
-                double B = std::atof(argv[8]);
-                double rebate = std::atof(argv[9]);
-                double r = std::atof(argv[10]);
-                double q = std::atof(argv[11]);
-                double sigma = std::atof(argv[12]);
-                double T = std::atof(argv[13]);
-                int space_nodes = std::max(3, std::atoi(argv[14]));
-                int time_steps = std::max(1, std::atoi(argv[15]));
-                double smax_mult = std::atof(argv[16]);
+                double S = parse_finite(argv[6]);
+                double K = parse_finite(argv[7]);
+                double B = parse_finite(argv[8]);
+                double rebate = parse_finite(argv[9]);
+                double r = parse_finite(argv[10]);
+                double q = parse_finite(argv[11]);
+                double sigma = parse_finite(argv[12]);
+                double T = parse_finite(argv[13]);
+                int space_nodes = positive_int(argv[14]);
+                int time_steps = positive_int(argv[15]);
+                double smax_mult = parse_finite(argv[16]);
 
                 quant::BarrierSpec spec = build_spec(up, out, B, rebate);
                 quant::pde::BarrierPdeParams p{};
@@ -724,17 +724,8 @@ int main(int argc, char** argv) {
                 p.time = T;
                 p.barrier = spec;
                 p.grid = quant::pde::GridSpec{space_nodes, time_steps, smax_mult};
-                bool json = false;
-                for (int idx = 17; idx < argc; ++idx) {
-                    std::string flag = argv[idx];
-                    if (flag == "--json")
-                        json = true;
-                    else {
-                        std::cerr << "Unknown flag " << flag << "\n";
-                        return 1;
-                    }
-                }
-                if (json) {
+                std::cout << std::setprecision(std::numeric_limits<double>::max_digits10);
+                if (argc == 18) {
                     auto gres = quant::pde::price_barrier_crank_nicolson_greeks(p, opt);
                     std::cout << "{\"price\":" << gres.price << ",\"delta\":" << gres.delta
                               << ",\"gamma\":" << gres.gamma << "}\n";

@@ -347,6 +347,9 @@ PYBIND11_MODULE(pyquant_pricer, m) {
     m.def("bs_delta_call", &quant::bs::delta_call,
           "Call price change per unit of spot. At zero volatility the forward determines exercise.",
           py::arg("S"), py::arg("K"), py::arg("r"), py::arg("q"), py::arg("sigma"), py::arg("T"));
+    m.def("bs_delta_put", &quant::bs::delta_put,
+          "Put price change per unit of spot. At zero volatility the forward determines exercise.",
+          py::arg("S"), py::arg("K"), py::arg("r"), py::arg("q"), py::arg("sigma"), py::arg("T"));
     m.def("bs_gamma", &quant::bs::gamma,
           "Change in delta per unit of spot. Zero at expiry and by convention at the zero-volatility kink.",
           py::arg("S"), py::arg("K"), py::arg("r"), py::arg("q"), py::arg("sigma"), py::arg("T"));
@@ -573,15 +576,40 @@ PYBIND11_MODULE(pyquant_pricer, m) {
 
     m.def("barrier_bs", &quant::bs::reiner_rubinstein_price, py::arg("opt"), py::arg("barrier"), py::arg("S"),
           py::arg("K"), py::arg("r"), py::arg("q"), py::arg("sigma"), py::arg("T"),
-          "Price a continuously monitored European barrier option by the Reiner–Rubinstein formula.");
+          "Price a continuously monitored European barrier under Black–Scholes. The calculation uses "
+          "the Reiner–Rubinstein formula or direct integration on a narrow payoff interval.");
 
     m.def("barrier_mc", &quant::mc::price_barrier_option, py::arg("params"), py::arg("K"), py::arg("opt"),
           py::arg("barrier"),
           "Simulate a continuously monitored barrier. The solver ignores control_variate for both knock-ins "
           "and knock-outs. The vanilla stock adjustment can bias a payoff conditional on survival.");
 
+    using BarrierParams = quant::pde::BarrierPdeParams;
+    py::class_<BarrierParams>(m, "BarrierPdeParams")
+        .def(py::init<>())
+        .def_readwrite("spot", &BarrierParams::spot)
+        .def_readwrite("strike", &BarrierParams::strike)
+        .def_readwrite("rate", &BarrierParams::rate)
+        .def_readwrite("dividend", &BarrierParams::dividend)
+        .def_readwrite("vol", &BarrierParams::vol)
+        .def_readwrite("time", &BarrierParams::time)
+        .def_readwrite("barrier", &BarrierParams::barrier)
+        .def_readwrite("grid", &BarrierParams::grid)
+        .def_readwrite("log_space", &BarrierParams::log_space)
+        .def_readwrite("concentrate", &BarrierParams::concentrate,
+                       "Concentrate nodes on the drift path or a narrow payoff interval. Set to False for "
+                       "uniform log spacing. A positive grid.stretch requests a strike-centered grid.");
+
+    using BarrierGreeks = quant::pde::BarrierPdeGreeksResult;
+    py::class_<BarrierGreeks>(m, "BarrierPdeGreeksResult")
+        .def_readonly("price", &BarrierGreeks::price)
+        .def_readonly("delta", &BarrierGreeks::delta)
+        .def_readonly("gamma", &BarrierGreeks::gamma);
+
     m.def("barrier_pde_price", &quant::pde::price_barrier_crank_nicolson, py::arg("params"), py::arg("opt"),
-          "Price a European barrier option on a log spot grid.");
+          "Price a continuously monitored European barrier option on a log spot grid.");
+    m.def("barrier_pde_greeks", &quant::pde::price_barrier_crank_nicolson_greeks, py::arg("params"),
+          py::arg("opt"), "Return the grid price, delta and gamma with the barrier held fixed.");
 
     // Heston
     py::class_<quant::heston::Params>(m, "HestonParams")

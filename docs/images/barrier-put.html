@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Delta on a barrier put · Quant Pricer</title>
+<style>
+:root{--paper:#fcfdfb;--ink:#133536;--muted:#466261;--line:#c7d9d3;--soft:#edf4f0;--in:#006956;--out:#a44312;--focus:#7038b2}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:var(--paper);color:var(--ink);font:16px/1.48 system-ui,sans-serif;margin:0;font-variant-numeric:tabular-nums}
+body>div:first-child:has(>a[href*="/commit/"]){background:var(--soft)!important;color:var(--muted)!important;text-align:center}
+body>div:first-child a{color:var(--in)!important}
+main{max-width:1110px;margin:auto;padding:0 clamp(18px,4vw,52px) 40px}
+a{color:var(--in);text-underline-offset:.2em}
+nav,.head,.actions,.legend,.history{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem 1.1rem}
+nav{border-bottom:1px solid var(--line);padding:16px 0;font-size:.94rem}
+nav a:first-child{font-weight:700;text-decoration:none;margin-right:auto}
+h1{font:540 clamp(2.05rem,4.6vw,3.5rem)/1.06 Georgia,serif;letter-spacing:-.035em;margin:.63em 0 .27em;text-wrap:balance}
+p{margin:0;max-width:72ch;text-wrap:pretty}
+.intro{font-size:1.08rem;color:var(--muted);max-width:68ch}
+.head{justify-content:space-between;margin:1.6rem 0 1.3rem}
+button,input,label{font:inherit;cursor:pointer;accent-color:var(--in)}
+:is(input,button,a,summary):focus-visible,.history input:focus-visible+label{outline:3px solid var(--focus);outline-offset:3px}
+button,.history label{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:6px .9rem;border:1px solid #8aa69e;border-radius:6px;background:var(--paper);color:var(--ink);font-weight:570}
+button:enabled:hover,.history input:not(:checked)+label:hover{background:var(--soft)}
+button:disabled{cursor:default;opacity:.43}
+fieldset{margin:0;padding:0;border:none;min-width:0}
+legend{float:left;font-weight:570;padding:.61rem .8rem .5rem 0}
+.history,.actions{gap:.42rem}
+.history input,.sr{position:absolute;clip-path:inset(100%);white-space:nowrap;overflow:hidden;width:1px;height:1px}
+.history input:checked+label{color:white;background:var(--in);border-color:var(--in)}
+.actions button{min-width:44px;padding:0;font-size:1.36rem}
+.actions label{font-weight:550;margin-right:.25rem}
+.actions output{font-size:1.16rem;min-width:3.05rem;text-align:center;font-weight:700}
+.layout{display:grid;grid-template-columns:minmax(0,1.72fr) minmax(315px,1fr);gap:clamp(24px,4vw,54px);align-items:start}
+figure{margin:0;min-width:0}
+.legend{font-size:.95rem;gap:.5rem 1.3rem}
+.units{color:var(--muted);margin-left:auto;font-size:.93em}
+.key{display:inline-flex;align-items:center;gap:.5rem}
+.key:before{content:"";width:1.7rem;border-top:3px solid currentColor}
+.in{color:var(--in)}
+.out{color:var(--out)}
+.out:before{border-top-style:dashed}
+#plot{display:block;width:100%;height:clamp(255px,37vh,368px);touch-action:pan-y;cursor:crosshair;user-select:none}
+#plot text{font:13px system-ui,sans-serif;fill:var(--muted)}
+#plot .hit{font-weight:640;fill:var(--ink)}
+.range{margin:-3px 7px 0 19px}
+#spot{appearance:none;display:block;margin:0;width:100%;height:42px;background:transparent}
+#spot::-webkit-slider-runnable-track{height:4px;background:#aec7bf;border-radius:4px}
+#spot::-webkit-slider-thumb{appearance:none;background:var(--in);border:none;border-radius:50%;width:22px;height:22px;margin-top:-9px}
+#spot::-moz-range-track{height:4px;background:#aec7bf;border-radius:4px}
+#spot::-moz-range-thumb{background:var(--in);border:none;border-radius:50%;width:22px;height:22px}
+figcaption{margin:-3px 0 0;text-align:center;font-size:.9rem;color:var(--muted)}
+.results{padding:1rem 1.25rem 1.15rem;border-radius:8px;background:var(--soft)}
+table{width:100%;border-collapse:collapse;margin-bottom:1rem}
+th,td{text-align:right;padding:.67rem 0 .67rem .3rem}
+th:first-child{text-align:left;padding-left:0}
+thead th{font-size:.87rem;font-weight:510;color:var(--muted);padding:0 0 .55rem}
+tbody th{font-weight:610}
+tbody td{font-size:1.1rem}
+tr{border-bottom:1px solid #bdcdc7}
+tbody tr:last-child{border-bottom:1px solid #839f96}
+.precision{color:var(--muted);font-size:.84rem;margin:-.45rem 0 .82rem}
+#effect{font-size:1rem;min-height:4.44em}
+#suggest{margin-top:1rem;background:transparent;font-size:.92rem}
+#suggest:enabled:hover{background:var(--paper)}
+details{margin-top:1.65rem;padding-top:.65rem;border-top:1px solid var(--line)}
+summary{cursor:pointer;font-weight:600;padding:.55rem 0}
+details p{margin:.35rem 0 1rem}
+#issue{margin:1rem 0;color:var(--out)}
+@media(max-width:840px){
+ .layout{grid-template-columns:1fr;gap:1.25rem}
+ .results{display:grid;grid-template-columns:1fr 1fr;gap:1.4rem;align-items:start}
+ table{margin-bottom:0}
+ #effect{min-height:0}
+}
+@media(max-width:690px){
+ main{padding:0 clamp(14px,4.5vw,24px) 24px}
+ nav{font-size:.88rem;gap:.75rem;padding:12px 0}
+ h1{font-size:clamp(1.86rem,7.7vw,2.6rem);margin:.63em 0 .28em}
+ .intro{font-size:.98rem}
+ .head{margin:1.03rem 0 .86rem;gap:.78rem}
+ fieldset,.actions{width:100%}
+ legend{float:none;font-size:.9rem;padding:0 0 .35rem}
+ .history label{flex:1;padding-inline:.32rem;font-size:.91rem}
+ .actions label{margin-right:auto}
+ #plot{height:clamp(206px,30vh,276px)}
+ #plot text{font-size:12px}
+ .legend{font-size:.87rem;gap:.65rem}
+ .results{display:block;padding:.95rem 1rem 1.1rem}
+ .results table{margin-bottom:.8rem}
+ th,td{padding:.51rem 0 .51rem .22rem}
+ tbody td{font-size:1.04rem}
+ #effect{font-size:.96rem}
+ #suggest{margin-top:.7rem}
+ .layout{gap:1rem}
+ details{margin-top:1.1rem}
+}
+@media(max-width:355px){
+ .history label{font-size:.83rem}
+ .legend{font-size:.8rem;gap:.5rem}
+ .key:before{width:1.25rem}
+ nav{font-size:.81rem}
+ tbody td{font-size:.98rem}
+ .results{padding:.8rem}
+}
+@media print{
+ nav,.history,legend,.actions button,#suggest,.range,details{display:none}
+ .layout{display:block}
+ .head{margin:.6rem 0}
+ #plot{height:230px}
+ .results{margin-top:1rem;break-inside:avoid}
+ #printed{display:inline!important}
+}
+</style>
+</head>
+<body>
+<main>
+<nav aria-label="Documentation">
+ <a href="https://mateobodon.github.io/quant-pricer-cpp/">Quant Pricer</a>
+ <a href="https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/product/BARRIER_PUT.md">Derivation</a>
+ <a href="https://github.com/MateoBodon/quant-pricer-cpp/blob/main/python/examples/barrier_put.py">Python</a>
+</nav>
+<h1>A put with a positive delta</h1>
+<p class="intro">Before the first hit, a rise toward 120 makes the knock-in put more valuable. At 120 it becomes an ordinary put with strike 105. The same hit cancels the knock-out.</p>
+<noscript><p>At spot 100 the knock-in put has delta +0.100 before a hit and −0.496 after one. The derivation gives the formulas for both cases.</p></noscript>
+<p id="issue" role="alert" hidden>The chart couldn’t load. The derivation and Python example contain the same comparison.</p>
+<section id="view" aria-label="Barrier history and model prices" hidden>
+ <div class="head">
+  <fieldset>
+   <legend>Barrier history</legend>
+   <div class="history">
+    <input type="radio" id="new" name="past" value="new" checked><label for="new">No earlier hit</label>
+    <input type="radio" id="past" name="past" value="past"><label for="past">Hit earlier</label>
+   </div>
+  </fieldset>
+  <span id="printed" hidden></span>
+  <div class="actions">
+   <label for="spot">Stock price</label>
+   <button id="down" type="button" aria-label="Decrease stock price by one">−</button>
+   <output id="now" for="spot">100</output>
+   <button id="up" type="button" aria-label="Increase stock price by one">+</button>
+  </div>
+ </div>
+ <div class="layout">
+  <figure>
+   <div class="legend" aria-hidden="true"><span class="key in">Knock-in</span><span class="key out">Knock-out</span><span class="units">Value per put</span></div>
+   <svg id="plot" role="img" aria-labelledby="description"></svg>
+   <span id="description" class="sr"></span>
+   <div class="range"><input type="range" id="spot" min="90" max="130" value="100" step="1" aria-describedby="description"></div>
+   <figcaption>Each stock price is a separate case with the selected history.</figcaption>
+  </figure>
+  <div class="results">
+   <table>
+    <caption class="sr">Put values and deltas at the selected stock price</caption>
+    <thead><tr><th scope="col">Contract</th><th scope="col">Value</th><th scope="col">Delta</th></tr></thead>
+    <tbody>
+     <tr class="in"><th scope="row">Knock-in</th><td id="pi"></td><td id="di"></td></tr>
+     <tr class="out"><th scope="row">Knock-out</th><td id="po"></td><td id="do"></td></tr>
+     <tr><th scope="row">Ordinary</th><td id="pv"></td><td id="dv"></td></tr>
+    </tbody>
+   </table>
+   <div>
+    <p class="precision">Each figure is rounded separately.</p>
+    <p id="effect" aria-live="polite" aria-atomic="true"></p>
+    <button type="button" id="suggest">Set price to 120</button>
+   </div>
+  </div>
+ </div>
+</section>
+<details>
+ <summary>Contract and calculation</summary>
+ <p>An ordinary European put pays the amount by which the stock finishes below 105 in a year. Exactly one of these two contracts takes that payoff. The knock-in gets it if the stock ever reaches 120. Otherwise the knock-out gets it. Neither pays a rebate. Their values and deltas add up to those of an ordinary put.</p>
+ <p>Delta is the slope of the price curve at the selected stock price. At or above 120, the chart uses the deltas after activation and cancellation. The Black–Scholes calculation assumes continuous monitoring.</p>
+ <p>The strike is 105, annual volatility is 25%, the annual interest rate is 2% with continuous compounding and there are no dividends. The <a href="https://github.com/MateoBodon/quant-pricer-cpp/blob/main/python/examples/barrier_put.py">Python example</a> calculates the chart from the reflection formula and compares it with a finite-difference grid.</p>
+</details>
+</main>
+<script type="application/json" id="prices">[[90, 0.448223147896, 0.048899377715, 16.947494572514, -0.708584058645],
+ [91, 0.499198943783, 0.053087409216, 16.244997579049, -0.696428331812],
+ [92, 0.55446826782, 0.057486318435, 15.55459581324, -0.684398846458],
+ [93, 0.61424151725, 0.06209501077, 14.876147539738, -0.672526349538],
+ [94, 0.678727594459, 0.066911592001, 14.209481023962, -0.66084006789],
+ [95, 0.748133110975, 0.071933376458, 13.5543961227, -0.649367570803],
+ [96, 0.822661602407, 0.077156900698, 12.910666001565, -0.638134653698],
+ [97, 0.902512759697, 0.082577942392, 12.278038958312, -0.627165242681],
+ [98, 0.987881681715, 0.088191544078, 11.65624033135, -0.616481319495],
+ [99, 1.078958153906, 0.093992041426, 11.044974473371, -0.606102866222],
+ [100, 1.175925957274, 0.099973095601, 10.443926770747, -0.596047828874],
+ [101, 1.278962211615, 0.106127729313, 9.852765690293, -0.586332098911],
+ [102, 1.388236756456, 0.112448366113, 9.271144836011, -0.576969511556],
+ [103, 1.503911572732, 0.118926872491, 8.698704999605, -0.567971859744],
+ [104, 1.626140247775, 0.125554602335, 8.135076189765, -0.559348922405],
+ [105, 1.755067485759, 0.132322443302, 7.579879626536, -0.551108505814],
+ [106, 1.890828665282, 0.139220864658, 7.032729688361, -0.543256496641],
+ [107, 2.033549445351, 0.146239966174, 6.493235800784, -0.535796925389],
+ [108, 2.183345420619, 0.153369527649, 5.961004257066, -0.528732038881],
+ [109, 2.340321826287, 0.160599058686, 5.43563996234, -0.522062380506],
+ [110, 2.504573292765, 0.167917848336, 4.916748094169, -0.515786876948],
+ [111, 2.676183649752, 0.17531501427, 4.403935673628, -0.509902930207],
+ [112, 2.855225779127, 0.182779551153, 3.896813042225, -0.504406513735],
+ [113, 3.041761515683, 0.190300377925, 3.394995241063, -0.499292271608],
+ [114, 3.23584159449, 0.197866383727, 2.898103289754, -0.494553619716],
+ [115, 3.437505643398, 0.205466472222, 2.405765363528, -0.490182848018],
+ [116, 3.646782218979, 0.213089604112, 1.917617867921, -0.486171222993],
+ [117, 3.863688883994, 0.220724837658, 1.433306411247, -0.482509089493],
+ [118, 4.08823232433, 0.228361367056, 0.95248667581, -0.479185971295],
+ [119, 4.320408503176, 0.235988558533, 0.474825189502, -0.476190669695],
+ [120, 4.560202850114, -0.229915375522, 0.0, 0.0],
+ [121, 4.335291737073, -0.219962229922, 0.0, 0.0],
+ [122, 4.120168145309, -0.210339797552, 0.0, 0.0],
+ [123, 3.914503073164, -0.201044551885, 0.0, 0.0],
+ [124, 3.717971346052, -0.192072374851, 0.0, 0.0],
+ [125, 3.530252179633, -0.18341861329, 0.0, 0.0],
+ [126, 3.35102968748, -0.175078133443, 0.0, 0.0],
+ [127, 3.179993335294, -0.167045373365, 0.0, 0.0],
+ [128, 3.016838343815, -0.159314393094, 0.0, 0.0],
+ [129, 2.861266042721, -0.151878922497, 0.0, 0.0],
+ [130, 2.712984177869, -0.144732406711, 0.0, 0.0]]</script>
+<script>
+(() => {
+ "use strict";
+ const get = id => document.getElementById(id);
+ const plot = get("plot"), range = get("spot"), first = get("new"), past = get("past");
+ const set = (id, text) => { get(id).textContent = text; };
+ const ink = "var(--ink)", green = "var(--in)", rust = "var(--out)";
+ const limit = 120, low = 90, high = 130;
+ let rows, left, width;
+ const number = (x,n) => Math.abs(x).toFixed(n);
+ const signed = (x,n) => (x < 0 ? "−" : x > 0 ? "+" : "") + number(x,n);
+ function row(i){
+   const [s,ki,di,ko,dout] = rows[i-low];
+   const p = ki+ko, d = di+dout;
+   return past.checked ? [s,p,d,0,0,p,d] : [s,ki,di,ko,dout,p,d];
+ }
+ function svg(tag,attrs,text){
+   const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+   for(const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
+   if(text!==undefined) node.textContent=text;
+   plot.append(node);
+ }
+ function draw(){
+   const {width:w,height:h}=plot.getBoundingClientRect();
+   if(w<100 || h<100) return;
+   left=30; width=w-left-18;
+   const bottom=h-28, top=34;
+   const x=u=>left+width*(u-low)/(high-low), y=v=>bottom-(bottom-top)*v/18;
+   const spot=Number(range.value);
+   plot.replaceChildren();
+   plot.setAttribute("viewBox","0 0 "+w+" "+h);
+   for(const value of [0,6,12,18]){
+     svg("path",{d:"M"+left+" "+y(value)+"H"+(w-18),stroke:"var(--line)"});
+     svg("text",{x:left-9,y:y(value)+4,"text-anchor":"end"},String(value));
+   }
+   for(let v=low;v<=high;v+=(w<500?10:5)){
+     svg("text",{x:x(v),y:bottom+20,"text-anchor":"middle"},String(v));
+   }
+   svg("path",{d:"M"+x(limit)+" "+(top-7)+"V"+bottom,stroke:ink,"stroke-width":1.4,"stroke-dasharray":"3 4"});
+   svg("text",{x:x(limit),y:19,"text-anchor":"middle",class:"hit"},"Barrier 120");
+   for(const [col,color,dash] of [[3,rust,"7 5"],[1,green,"none"]]){
+     const pts=rows.map(([s])=>[x(s),y(row(s)[col])].join(",")).join(" ");
+     svg("polyline",{points:pts,fill:"none",stroke:color,"stroke-width":3,"stroke-dasharray":dash,"stroke-linejoin":"round"});
+   }
+   if(spot!==limit) svg("path",{d:"M"+x(spot)+" "+top+"V"+bottom,stroke:ink,"stroke-opacity":.62,"stroke-width":1.3});
+   for(const [col,color] of [[3,rust],[1,green]]){
+     svg("circle",{cx:x(spot),cy:y(row(spot)[col]),r:5.4,fill:color,stroke:"var(--paper)","stroke-width":2});
+   }
+ }
+ function render(){
+   const [s,p,d,o,k,v,b]=row(Number(range.value));
+   const hit=past.checked||s>=limit;
+   set("now",s);
+   for(const [id,value] of [["pi",p],["po",o],["pv",v]]) set(id,number(value,4));
+   for(const [id,value] of [["di",d],["do",k],["dv",b]]) set(id,signed(value,4));
+   get("down").disabled=s===low;
+   get("up").disabled=s===high;
+   get("suggest").textContent=hit?"Reset":"Set price to 120";
+   set("printed",past.checked?"Hit earlier":"No earlier hit");
+   let meaning;
+   if(!hit){
+     const [,ni,,no]=row(s+1);
+     meaning="Delta gives the slope at "+s+". Over the full move to "+(s+1)+", the knock-in gains "+number(ni-p,4)+" and the knock-out loses "+number(o-no,4)+".";
+   }else if(s===limit && !past.checked){
+     meaning="Reaching 120 activates the knock-in and cancels the knock-out. The knock-in’s delta changes from "+signed(row(119)[2],4)+" at 119 to "+signed(d,4)+" at 120.";
+   }else{
+     meaning=(s>=limit?"The stock has reached 120. ":"The earlier hit still counts at "+s+". ")+"The knock-in has the full value of the ordinary put. Its delta is negative, so it loses value when the stock rises.";
+   }
+   set("effect",meaning);
+   set("description",(past.checked?"After an earlier hit, the knock-in value falls as the stock rises. The knock-out stays at zero.":"The knock-in value rises up to a stock price of 120, then falls. The knock-out value falls to zero at 120.")+" At "+s+", the two puts are worth "+number(p,4)+" and "+number(o,4)+".");
+   draw();
+ }
+ function move(value){
+   range.value=String(Math.max(low,Math.min(high,Math.round(value))));
+   render();
+ }
+ function select(event){
+   const u=(event.clientX-plot.getBoundingClientRect().left-left)/width;
+   move(low+u*(high-low));
+ }
+ function fail(){
+   get("view").hidden=true;
+   get("issue").hidden=false;
+ }
+ try{
+   rows=JSON.parse(get("prices").textContent);
+   if(!Array.isArray(rows)||rows.length!==high-low+1||!rows.every((r,i)=>r.length===5&&r[0]===low+i&&r.every(Number.isFinite))) throw Error("Invalid model table");
+   range.addEventListener("input",render);
+   first.addEventListener("change",render);
+   past.addEventListener("change",render);
+   get("up").addEventListener("click",()=>move(Number(range.value)+1));
+   get("down").addEventListener("click",()=>move(Number(range.value)-1));
+   get("suggest").addEventListener("click",()=>{
+     if(past.checked||Number(range.value)>=limit){ first.checked=true; move(100); }
+     else move(limit);
+   });
+   // Let a vertical swipe scroll the page without changing the quote.
+   let gesture=null;
+   plot.addEventListener("pointerdown",e=>{
+     if(!e.isPrimary||e.button!==0) return;
+     plot.setPointerCapture(e.pointerId);
+     gesture={id:e.pointerId, x:e.clientX, y:e.clientY, axis:null};
+   });
+   function drag(e,finished){
+     if(!gesture||gesture.id!==e.pointerId) return;
+     const dx=Math.abs(e.clientX-gesture.x),dy=Math.abs(e.clientY-gesture.y);
+     if(!gesture.axis&&Math.max(dx,dy)>6) gesture.axis=dx>dy?"x":"y";
+     if(gesture.axis==="x"||(finished&&!gesture.axis)) select(e);
+     if(finished) gesture=null;
+   }
+   plot.addEventListener("pointermove",e=>drag(e,false));
+   plot.addEventListener("pointerup",e=>drag(e,true));
+   for(const name of ["pointercancel","lostpointercapture"]){
+     plot.addEventListener(name,e=>{if(gesture&&gesture.id===e.pointerId)gesture=null;});
+   }
+   window.addEventListener("resize",draw);
+   window.addEventListener("pageshow",render);
+   window.addEventListener("beforeprint",draw);
+   get("view").hidden=false;
+   render();
+ }catch(error){fail();}
+})();
+</script>
+</body>
+</html>

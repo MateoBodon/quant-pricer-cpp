@@ -32,6 +32,39 @@ The [zero-volatility calculation](../product/DETERMINISTIC_GREEKS.md)
 shows where the slope changes. The [interactive chart](https://mateobodon.github.io/quant-pricer-cpp/docs/images/zero-volatility.html)
 compares delta with a fresh price after a move.
 
+## A put that activates at 120
+
+For this [knock-in put](../product/BARRIER_PUT.md), delta at 100 is
+positive until the stock reaches 120. If the stock later returns to 100,
+delta is negative. [Compare the two histories](https://mateobodon.github.io/quant-pricer-cpp/docs/images/barrier-put.html)
+or use the Python extension to price the contract before activation.
+
+```python
+import pyquant_pricer as qp
+
+p = qp.BarrierPdeParams()
+p.spot, p.strike = 100, 105
+p.rate, p.dividend = 0.02, 0
+p.vol, p.time = 0.25, 1
+p.barrier.type = qp.BarrierType.UpIn
+p.barrier.B = 120
+p.grid.num_space = 201
+p.grid.num_time = 200
+p.grid.s_max_mult = 4
+z = qp.barrier_pde_greeks(
+    p, qp.OptionType.Put
+)
+print(f"{z.price:.6f}")
+print(f"{z.delta:+.6f}")
+print(f"{z.gamma:.6f}")
+```
+
+The 201-node grid gives **1.176174**, **+0.099970** and **0.006068**
+for price, delta and gamma. Use `barrier_pde_price` with the same
+arguments for price alone. If the stock has hit 120 and since fallen
+back below it, use the ordinary put functions for the active contract.
+The solver takes the current price and assumes no earlier hit.
+
 ## Recover volatility from a price
 
 Use `bs_iv_call(spot, strike, rate, dividend, years, price)` with

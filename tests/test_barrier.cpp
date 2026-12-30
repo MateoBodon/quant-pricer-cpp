@@ -1,3 +1,4 @@
+#include <cmath>
 #include <gtest/gtest.h>
 #include <limits>
 #include <stdexcept>
@@ -74,21 +75,195 @@ TEST(Barrier, PdeMatchesAnalytic) {
     EXPECT_NEAR(pde_price, analytic, 1e-3);
 }
 
-TEST(Barrier, PdeGreeksProduceFiniteValues) {
-    BarrierSpec spec{BarrierType::UpOut, 120.0, 0.0};
-    quant::pde::BarrierPdeParams params{};
-    params.spot = 100.0;
-    params.strike = 105.0;
-    params.rate = 0.02;
-    params.dividend = 0.0;
-    params.vol = 0.25;
-    params.time = 1.0;
-    params.barrier = spec;
-    params.grid = quant::pde::GridSpec{201, 200, 4.0};
-    auto res = quant::pde::price_barrier_crank_nicolson_greeks(params, OptionType::Put);
-    EXPECT_TRUE(std::isfinite(res.price));
-    EXPECT_TRUE(std::isfinite(res.delta));
-    EXPECT_TRUE(std::isfinite(res.gamma));
+namespace {
+
+using pde::BarrierPdeParams;
+using pde::price_barrier_crank_nicolson;
+using pde::price_barrier_crank_nicolson_greeks;
+
+double quote(const BarrierPdeParams& p, OptionType side, double bump = 0.) {
+    return bs::reiner_rubinstein_price(side, p.barrier, p.spot + bump, p.strike, p.rate, p.dividend, p.vol,
+                                       p.time);
+}
+
+} // namespace
+
+TEST(Barrier, OppositeHedgesOnTheSamePut) {
+    BarrierPdeParams p{100, 105, .02, 0, .25, 1, {BarrierType::UpIn, 120}, {201, 200, 4}};
+    // For S < B and K < B the knock-in put is (B/S)^m P(B²/S),
+    // where m = 2(r-q)/sigma² - 1. Differentiate with B fixed.
+    const double m = 2. * (p.rate - p.dividend) / (p.vol * p.vol) - 1.;
+    const double H = p.barrier.B * p.barrier.B / p.spot;
+    const double w = std::pow(p.barrier.B / p.spot, m);
+    const double P = bs::put_price(H, p.strike, p.rate, p.dividend, p.vol, p.time);
+    const double D = bs::delta_put(H, p.strike, p.rate, p.dividend, p.vol, p.time);
+    const double G = bs::gamma(H, p.strike, p.rate, p.dividend, p.vol, p.time);
+    const double target_delta = -w * (m * P + H * D) / p.spot;
+    const double target_gamma =
+        w * (m * (m + 1.) * P + 2. * (m + 1.) * H * D + H * H * G) / (p.spot * p.spot);
+    const auto put = OptionType::Put;
+    for (bool focus : {true, false}) {
+        p.concentrate = focus;
+        p.barrier.type = BarrierType::UpIn;
+        const auto in = price_barrier_crank_nicolson_greeks(p, put);
+        EXPECT_EQ(in.price, price_barrier_crank_nicolson(p, put));
+        EXPECT_NEAR(in.price, w * P, .001);
+        EXPECT_NEAR(in.delta, target_delta, 2e-5);
+        EXPECT_NEAR(in.gamma, target_gamma, 5e-6);
+        p.barrier.type = BarrierType::UpOut;
+        const auto out = price_barrier_crank_nicolson_greeks(p, put);
+        EXPECT_EQ(out.price, price_barrier_crank_nicolson(p, put));
+        EXPECT_GT(in.delta, 0.);
+        EXPECT_LT(out.delta, 0.);
+        EXPECT_NEAR(in.price + out.price, bs::put_price(100, 105, .02, 0, .25, 1), 1e-12);
+        EXPECT_NEAR(in.delta + out.delta, bs::delta_put(100, 105, .02, 0, .25, 1), 1e-12);
+        EXPECT_NEAR(in.gamma + out.gamma, bs::gamma(100, 105, .02, 0, .25, 1), 1e-12);
+    }
+}
+
+TEST(Barrier, OneSidedStencilsAndRebateTiming) {
+    // The centered bumps below move spot only in the analytic reference.
+    // The grid itself estimates the derivatives in a single solve per leg.
+    for (auto p :
+         {BarrierPdeParams{100, 100, 0, 0, .2, 1, {BarrierType::UpOut, 100.1, 3}, {401, 400, 4}},
+          BarrierPdeParams{100, 100, 0, 0, .2, 1, {BarrierType::DownOut, 99.9, 3}, {401, 400, 4}},
+          BarrierPdeParams{97.3, 101, .035, .012, .32, .65, {BarrierType::UpOut, 112.75, 3}, {401, 400, 4}},
+          BarrierPdeParams{103.4, 99, .01, .035, .18, .25, {BarrierType::DownOut, 89.4, 3}, {401, 400, 4}}}) {
+        const bool upper = p.barrier.B > p.spot;
+        for (const auto side : {OptionType::Call, OptionType::Put}) {
+            for (const bool in : {false, true}) {
+                p.barrier.type = upper ? (in ? BarrierType::UpIn : BarrierType::UpOut)
+                                       : (in ? BarrierType::DownIn : BarrierType::DownOut);
+                SCOPED_TRACE(::testing::Message() << p.barrier.B << " " << int(side) << " " << in);
+                const auto z = price_barrier_crank_nicolson_greeks(p, side);
+                EXPECT_EQ(z.price, price_barrier_crank_nicolson(p, side));
+                const double h = .01;
+                const double a = quote(p, side, -2 * h), b = quote(p, side, -h), c = quote(p, side),
+                             d = quote(p, side, h), e = quote(p, side, 2 * h);
+                EXPECT_NEAR(z.price, c, .001);
+                EXPECT_NEAR(z.delta, (a - 8 * b + 8 * d - e) / (12 * h), 3e-5);
+                EXPECT_NEAR(z.gamma, (-a + 16 * b - 30 * c + 16 * d - e) / (12 * h * h), 1e-5);
+            }
+        }
+    }
+}
+
+TEST(Barrier, HitAndMissAtZeroVolatilityAndExpiry) {
+    BarrierPdeParams p{100, 90, .1, 0, 0, 1, {BarrierType::UpOut, 105, 3}, {3, 1, 4}};
+    const auto call = OptionType::Call;
+    auto check = [&](double price, double delta, double gamma) {
+        const auto z = price_barrier_crank_nicolson_greeks(p, call);
+        EXPECT_NEAR(quote(p, call), price, 1e-12);
+        EXPECT_NEAR(z.price, price, 1e-12);
+        EXPECT_NEAR(z.delta, delta, 1e-12);
+        EXPECT_NEAR(z.gamma, gamma, 1e-12);
+    };
+    check(3. * 100 / 105, 3. / 105, 0);
+    p.dividend = .05;
+    check(3. * 10000 / (105 * 105), 600. / (105 * 105), 6. / (105 * 105));
+    p.barrier.type = BarrierType::UpIn;
+    check(100 * std::exp(-.05) - 90 * std::exp(-.1), std::exp(-.05), 0);
+    p.barrier.B = 120;
+    check(3 * std::exp(-.1), 0, 0);
+    p.time = 0;
+    check(3, 0, 0);
+    p.barrier.B = 100;
+    check(10, 1, 0);
+    p.barrier.type = BarrierType::UpOut;
+    check(3, 0, 0);
+    p.vol = .2;
+    p.time = 1;
+    check(3, 0, 0);
+    p.barrier.type = BarrierType::UpIn;
+    check(bs::call_price(100, 90, .1, .05, .2, 1), bs::delta_call(100, 90, .1, .05, .2, 1),
+          bs::gamma(100, 90, .1, .05, .2, 1));
+}
+
+TEST(Barrier, RebateIsIndependentOfStrike) {
+    // The unit hit rebate integrates to 0.423647... even though one
+    // factor in its closed form is exp(712.58), outside double range.
+    BarrierPdeParams p{100, 120, .05, 0, .005, 3.56, {BarrierType::UpOut, 119.5, 1}, {801, 800, 4}};
+    const auto call = OptionType::Call;
+    EXPECT_NEAR(quote(p, call), .4236471230307787, 1e-13);
+    for (const auto type : {BarrierType::UpIn, BarrierType::UpOut}) {
+        p.barrier.type = type;
+        const auto difference = [&](double strike) {
+            p.strike = strike;
+            p.barrier.rebate = 1.;
+            const auto paid = price_barrier_crank_nicolson_greeks(p, call);
+            p.barrier.rebate = 0.;
+            const auto plain = price_barrier_crank_nicolson_greeks(p, call);
+            return pde::BarrierPdeGreeksResult{paid.price - plain.price, paid.delta - plain.delta,
+                                               paid.gamma - plain.gamma};
+        };
+        const auto cash = difference(120.);
+        const auto thin = difference(119.4999);
+        EXPECT_NEAR(thin.price, cash.price, 1e-11);
+        EXPECT_NEAR(thin.delta, cash.delta, 1e-11);
+        EXPECT_NEAR(thin.gamma, cash.gamma, 1e-11);
+    }
+}
+
+TEST(Barrier, ShortExpiryHasANonemptyPayoff) {
+    BarrierPdeParams p{100, 100, .02, 0, .2, 1e-5, {BarrierType::UpOut, 100.1}, {801, 800, 4}};
+    const auto z = price_barrier_crank_nicolson_greeks(p, OptionType::Call);
+    EXPECT_NEAR(quote(p, OptionType::Call), .013824338576, 1e-12);
+    EXPECT_NEAR(z.price, .013824338576, 3e-6);
+    EXPECT_NEAR(z.delta, .13753828, 1e-5);
+    EXPECT_NEAR(z.gamma, -2.77528002, .002);
+}
+
+TEST(Barrier, PayoffVanishesAtTheBarrier) {
+    // Independent integrals over the surviving interval. Decreasing
+    // the strike gap by 100 should reduce the value by about 10^6.
+    auto check = [](double barrier, double strike, double reference) {
+        const bool up = barrier > 100;
+        const auto side = up ? OptionType::Call : OptionType::Put;
+        BarrierPdeParams p{
+            100,          strike, .02, 0, .8, 5, {up ? BarrierType::UpOut : BarrierType::DownOut, barrier},
+            {801, 800, 4}};
+        EXPECT_NEAR(quote(p, side) / reference, 1., 1e-8);
+        for (double width : {4., 8.}) {
+            p.grid.s_max_mult = width;
+            EXPECT_NEAR(price_barrier_crank_nicolson(p, side) / reference, 1., .001);
+        }
+    };
+    check(110, 109.99, 1.11256726053349e-13);
+    check(110, 109.9999, 1.11246869533348e-19);
+    check(90, 90.01, 2.01740758061970e-13);
+    check(90, 90.0001, 2.01762603157092e-19);
+    // The lower put reaches its strike exactly at the barrier.
+    BarrierPdeParams p{100, 90, .02, 0, .8, 5, {BarrierType::DownOut, 90}, {201, 200, 4}};
+    EXPECT_EQ(quote(p, OptionType::Put), 0.);
+    EXPECT_EQ(price_barrier_crank_nicolson(p, OptionType::Put), 0.);
+    p.barrier.type = BarrierType::DownIn;
+    EXPECT_EQ(quote(p, OptionType::Put), bs::put_price(100, 90, .02, 0, .8, 5));
+}
+
+TEST(Barrier, RejectsInvalidContractsAndGrids) {
+    const auto put = OptionType::Put;
+    BarrierPdeParams p{100, 105, .02, 0, .25, 1, {BarrierType::UpIn, 120}, {3, 1, 4}};
+    const auto price = [&] { return price_barrier_crank_nicolson_greeks(p, put); };
+    EXPECT_TRUE(std::isfinite(price().gamma));
+    p.grid.num_space = 2;
+    EXPECT_THROW(price(), std::invalid_argument);
+    p.grid = {401, 400, 1};
+    EXPECT_THROW(price(), std::invalid_argument);
+    p.grid.s_max_mult = 4;
+    for (double bad :
+         {-1., std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+        p.barrier.rebate = bad;
+        EXPECT_THROW(price(), std::invalid_argument);
+        EXPECT_THROW(quote(p, put), std::invalid_argument);
+    }
+    p.barrier = {BarrierType::UpOut, 120, 1};
+    p.rate = -.02;
+    p.dividend = -.04;
+    p.vol = .2;
+    EXPECT_THROW(quote(p, put), std::domain_error);
+    EXPECT_TRUE(std::isfinite(price().price));
+    p.barrier.rebate = 0;
+    EXPECT_TRUE(std::isfinite(quote(p, put)));
 }
 
 TEST(Barrier, KnockOutBeyondStrikeCannotPay) {

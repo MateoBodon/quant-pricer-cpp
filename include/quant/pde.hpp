@@ -15,7 +15,7 @@ struct GridSpec {
     /// For the European solver the upper bound scales spot on a log grid
     /// and the larger of spot and strike on a linear grid.
     double s_max_mult;
-    double stretch{0.0}; // tanh stretching parameter (0 -> uniform)
+    double stretch{0.0}; // Tanh stretching. Zero uses the solver's default mesh.
 };
 
 /// Solve tridiagonal system Ax = d with Thomas algorithm.

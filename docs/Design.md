@@ -114,7 +114,8 @@ step of length `Δt`, the engine calculates
 ```text
 a = log(B / S₀)
 b = log(B / S₁)
-p = exp(−2 a b / (σ² Δt))
+v = σ² Δt
+p = exp(−2 a b / v)
 ```
 
 The engine compares a uniform draw with `p`. A step
@@ -159,6 +160,68 @@ The upper boundary can prescribe the value (Dirichlet) or slope
 grids. A spot grid uses a value boundary. Check convergence by changing
 the domain as well as the spacing. A price can stabilize on a domain
 that truncates too much of the payoff.
+
+### Continuous barriers
+
+An up-and-out call with a strike just below its barrier can have
+a positive value even if every interior grid node has zero payoff.
+The [barrier solver](../src/pde_barrier.cpp) places the barrier at
+one end of a log spot grid. The other end is spot divided by the
+domain multiplier for an upper barrier, or spot times the multiplier
+for a lower barrier.
+
+The default mesh keeps equal log spacing along the drift path and
+widens the gaps in the tails. A narrower interval of surviving
+payoffs takes priority. A cash rebate stays on the original mesh
+because its value is independent of the strike. Set `concentrate`
+to false for uniform log spacing. A positive `grid.stretch` selects
+a grid centered on the strike instead.
+
+The first two time intervals use implicit Euler half steps to damp
+oscillations near a discontinuous payoff. The remaining steps use
+Crank–Nicolson. The [price and both sensitivities](product/BARRIER_PUT.md)
+come from a single local cubic in spot, with a one-sided stencil
+next to a boundary. A three-node grid permits only a quadratic.
+
+A knock-out pays its rebate at the first hit. A knock-in pays its
+rebate at expiry only if the stock never hit the barrier. For the
+knock-in, subtract a knock-out with an expiry payment on a hit from
+the sum of the ordinary option and a guaranteed expiry payment.
+With no rebate this reduces to ordinary in–out parity.
+
+### A vanishing payoff interval
+
+Suppose an up-and-out call has strike 109.99 and barrier 110.
+The largest possible surviving payoff is less than a cent. Using
+the unrestricted call value at the opposite edge of the grid can
+violate even that bound.
+
+There is a tighter check. Write `x = |log(S/B)|` for the starting
+distance to the barrier, `h = |log(K/B)|` for the width of the
+surviving interval, `v = σ√T` and `M = max(B,K)`. At a terminal log
+distance `y` between zero and `h`,
+
+- the payoff is at most `M(h − y)`,
+- the Gaussian density is at most `φ(z)/v`, where `z` is the
+  standardized distance from its mean to the nearest point in
+  the interval, and
+- the probability of surviving conditional on that endpoint is
+  `1 − exp(−2xy/v²)`, at most `2xy/v²`.
+
+Integrating the product gives the following upper bound for the
+zero-rebate option. It also holds for a down-and-out put with
+strike above its barrier.
+
+**V ≤ exp(−rT) φ(z) x M (h/v)³ / 3**
+
+This explains why cutting an already small gap by a factor of
+100 can reduce the value by a factor near a million. The solver
+uses the bound at the remote boundary. The
+[analytic routine](../src/bs_barrier_rr.cpp) integrates the
+reflected density directly on a short interval when `h ≤ v` and
+`xh ≤ v²`. Subtracting the usual four terms there can erase the
+entire price. The [regression tests](../tests/test_barrier.cpp)
+cover both barrier directions and two domain sizes.
 
 ## Exercise before expiry
 
@@ -243,8 +306,12 @@ annual rate, `q` the dividend yield, `σ` the annual volatility and
 `T` the time to expiry in years.
 
 ```text
-mean = (r−q−σ²/2) T (n+1) / (2n)
-var  = σ² T (n+1)(2n+1) / (6n²)
+a = (r−q−σ²/2) T
+b = (n+1) / (2n)
+c = (2n+1) / (3n)
+
+mean = a b
+var  = σ² T b c
 ```
 
 The [seven-date check](../tests/test_asian.cpp) computes the variance

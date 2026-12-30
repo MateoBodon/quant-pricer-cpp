@@ -17,6 +17,12 @@ commands:
 
 ## Unreleased regression checks
 
+The [barrier put](../docs/product/BARRIER_PUT.md) at spot 100 has
+delta +0.099973 before activation. The old grid reported −0.601929.
+The revised 201-node calculation gives +0.099970. A separate
+[first-hit check](../docs/agent_runs/20261230_143700_ticket-110_barrier-greeks/RESULTS.md)
+shows why a stable price alone does not establish gamma accuracy.
+
 The [loss report](../docs/Design.md#daily-loss-forecasts) and a
 separate decimal calculation agreed on every breach in the
 [exchange rate check](../docs/agent_runs/20261230_081944_ticket-109_generated-reports/RESULTS.md).

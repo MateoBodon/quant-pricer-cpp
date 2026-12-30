@@ -1,6 +1,7 @@
 #include "quant/pde_barrier.hpp"
 
-#include "quant/black_scholes.hpp"
+#include "barrier_contract.hpp"
+#include "lognormal.hpp"
 #include "quant/grid_utils.hpp"
 
 #include <algorithm>
@@ -11,219 +12,220 @@ namespace quant::pde {
 
 namespace {
 
-struct GridResult {
-    std::vector<double> S;
-    std::vector<double> V;
-    double x_min;
-    double dx;
-};
+using barrier_detail::Contract;
+using barrier_detail::Values;
 
-GridResult solve_knockout_grid(const BarrierPdeParams& params, ::quant::OptionType opt) {
-    const int M = params.grid.num_space;
-    const int N = params.grid.num_time;
-    if (M < 3 || N < 1) {
-        throw std::invalid_argument("Grid too small for barrier PDE");
+// Use the actual spot spacings even on a uniform log grid. The same
+// polynomial supplies the quote and both derivatives.
+Values interpolate(const std::vector<double>& x, const std::vector<double>& y, double spot) {
+    const auto upper = std::upper_bound(x.begin(), x.end(), spot);
+    const auto n = static_cast<int>(x.size());
+    const int i = std::clamp(static_cast<int>(upper - x.begin()) - 2, 0, std::max(0, n - 4));
+    // Newton divided differences. Use the first or last stencil next to a
+    // boundary, and a quadratic if the entire grid has just three nodes.
+    const auto slope = [&](int j) { return (y[j + 1] - y[j]) / (x[j + 1] - x[j]); };
+    const double first = slope(i);
+    const double middle = slope(i + 1);
+    const double second = (middle - first) / (x[i + 2] - x[i]);
+    double third = 0.;
+    if (n >= 4) {
+        const double next = (slope(i + 2) - middle) / (x[i + 3] - x[i + 1]);
+        third = (next - second) / (x[i + 3] - x[i]);
     }
-    if (!params.log_space) {
-        throw std::invalid_argument("Barrier PDE currently requires log-space grid");
+    const double a = spot - x[i];
+    const double b = spot - x[i + 1];
+    const double c = spot - x[i + 2];
+    return {y[i] + a * (first + b * (second + c * third)),
+            first + (a + b) * second + (a * b + (a + b) * c) * third, 2. * (second + (a + b + c) * third)};
+}
+
+// A narrow payoff can fall wholly between adjacent nodes. Keep the
+// map fixed as n changes. The central section has equal log spacing,
+// with sinh tails scaled to the terminal spread or payoff interval.
+grid_utils::SpaceGrid make_grid(const BarrierPdeParams& p, double lower, double upper, double strip) {
+    const int n = p.grid.num_space;
+    const double x = std::log(p.spot);
+    const double lo = std::log(lower), hi = std::log(upper);
+    const double variance = p.vol * p.vol;
+    const double drift = p.rate - p.dividend - .5 * variance;
+    double scale = p.vol * std::sqrt(p.time);
+    double a = x;
+    double b = std::clamp(x + drift * p.time, lo, hi);
+    if (strip > 0. && strip < scale) {
+        scale = strip;
+        a = std::log(p.barrier.B);
+        b = std::clamp(std::log(p.strike), lo, hi);
     }
-
-    const bool up_barrier = params.barrier.type == BarrierType::UpOut;
-    const double S0 = params.spot;
-    const double B = params.barrier.B;
-    if (up_barrier) {
-        if (S0 >= B) {
-            throw std::invalid_argument("Spot already above up-and-out barrier");
-        }
-    } else {
-        if (S0 <= B) {
-            throw std::invalid_argument("Spot already below down-and-out barrier");
-        }
+    if (p.grid.stretch > 0. || !p.concentrate)
+        return grid_utils::build_space_grid({n, lower, upper, p.strike, p.grid.stretch, true});
+    if (!(scale > 0.))
+        throw std::invalid_argument("Cannot resolve the payoff on a log grid");
+    if (a > b)
+        std::swap(a, b);
+    const double start = -scale * std::asinh((a - lo) / scale);
+    const double end = b - a + scale * std::asinh((hi - b) / scale);
+    grid_utils::SpaceGrid grid;
+    grid.spot.resize(n);
+    grid.coordinate.resize(n);
+    for (int i = 0; i < n; ++i) {
+        const double u = start + (end - start) * i / (n - 1);
+        double z = a + u;
+        if (u < 0.)
+            z = a + scale * std::sinh(u / scale);
+        else if (u > b - a)
+            z = b + scale * std::sinh((u - (b - a)) / scale);
+        grid.coordinate[i] = z;
+        grid.spot[i] = std::exp(z);
     }
+    grid.coordinate.front() = lo;
+    grid.coordinate.back() = hi;
+    return grid;
+}
 
-    const double r = params.rate;
-    const double q = params.dividend;
-    const double sigma = params.vol;
-    const double T = params.time;
-    const double dt = T / N;
-    const double sigma2 = sigma * sigma;
+Values knockout(const BarrierPdeParams& p, const Contract& term, bool payoff, double rebate, double strip) {
+    const bool up = term.up();
+    const bool call = term.option == OptionType::Call;
+    const bool in = term.knock_in();
+    const int m = p.grid.num_space;
+    const int steps = p.grid.num_time;
+    const double lower = up ? p.spot / p.grid.s_max_mult : p.barrier.B;
+    const double upper = up ? p.barrier.B : p.spot * p.grid.s_max_mult;
+    if (!(lower > 0. && lower < p.spot && upper > p.spot && std::isfinite(upper)))
+        throw std::invalid_argument("Barrier grid does not bracket spot");
 
-    const double S_max = params.grid.s_max_mult * S0;
-    const double S_min = std::max(1e-8, S0 / params.grid.s_max_mult);
-
-    double S_lower = 0.0;
-    double S_upper = 0.0;
-    if (up_barrier) {
-        S_lower = S_min;
-        S_upper = B;
-        if (S_lower >= S_upper) {
-            throw std::invalid_argument("Up-out grid requires S_min < barrier");
-        }
-    } else {
-        S_lower = B;
-        S_upper = S_max;
-        if (S_lower >= S_upper) {
-            throw std::invalid_argument("Down-out grid requires barrier < S_max");
-        }
+    auto grid = make_grid(p, lower, upper, strip);
+    // Do not allow the log round trip to displace a contractual boundary.
+    grid.spot.front() = lower;
+    grid.spot.back() = upper;
+    for (int i = 1; i < m; ++i) {
+        if (!(grid.spot[i - 1] < grid.spot[i]))
+            throw std::invalid_argument("Indistinguishable barrier grid nodes");
     }
+    const int hit = up ? m - 1 : 0;
+    const int far = up ? 0 : m - 1;
+    std::vector<double> value(m);
+    for (int i = 0; payoff && i < m; ++i) {
+        const double spread = grid.spot[i] - p.strike;
+        value[i] = std::max(call ? spread : -spread, 0.);
+    }
+    value[hit] = rebate;
 
-    quant::grid_utils::StretchedGridParams grid_params{.nodes = M,
-                                                       .lower = S_lower,
-                                                       .upper = S_upper,
-                                                       .anchor = params.strike,
-                                                       .stretch = 0.0,
-                                                       .log_space = true};
-    auto grid = quant::grid_utils::build_space_grid(grid_params);
-    const double x_min = grid.coordinate.front();
-    const double dx = (grid.coordinate.size() > 1) ? (grid.coordinate[1] - grid.coordinate[0]) : 0.0;
+    // A surviving up-and-out call or down-and-out put can finish in the
+    // money only between K and B. A vanilla far value ignores this and
+    // remains positive even as the interval collapses. Bound that edge
+    // by both the maximum payoff and the integral of the killed density.
+    const double variance = p.vol * p.vol;
+    const double drift = p.rate - p.dividend - .5 * variance;
+    const double distance = std::abs(lognormal::log_ratio(grid.spot[far], p.barrier.B));
+    auto far_value = [&](double tau) {
+        if (!payoff)
+            return 0.;
+        const bs::Params remote{grid.spot[far], p.strike, p.rate, p.dividend, p.vol, tau};
+        const double vanilla = call ? bs::call_price(remote) : bs::put_price(remote);
+        if (strip == 0.)
+            return vanilla;
+        // Maximize the free Gaussian density over the surviving strip.
+        const double width = p.vol * std::sqrt(tau);
+        const double mean = distance + (up ? -drift : drift) * tau;
+        const double z = (mean - std::clamp(mean, 0., strip)) / width;
+        const double h = strip / width;
+        const double bound = bs::normal_pdf(z) * distance * std::max(p.strike, p.barrier.B) * h * h * h / 3.;
+        const double cap = std::min(std::abs(p.strike - p.barrier.B), bound);
+        return std::min(vanilla, std::exp(-p.rate * tau) * cap);
+    };
 
-    std::vector<double> V(M);
-    for (int i = 0; i < M; ++i) {
-        if (up_barrier && i == M - 1) {
-            V[i] = params.barrier.rebate;
-        } else if (!up_barrier && i == 0) {
-            V[i] = params.barrier.rebate;
+    // Both a backward Euler half step and a Crank–Nicolson full step
+    // have left matrix I - dt L / 2. Assemble it once.
+    const double dt = p.time / steps;
+    std::vector<double> left(m - 1), diag(m, 1.), right(m - 1), rhs(m);
+    for (int i = 1; i + 1 < m; ++i) {
+        const double hm = grid.coordinate[i] - grid.coordinate[i - 1];
+        const double hp = grid.coordinate[i + 1] - grid.coordinate[i];
+        if (!(hm > 0. && hp > 0.))
+            throw std::invalid_argument("Barrier grid is too fine for distinct log prices");
+        // In a drift-dominated cell, switch to the one-sided drift
+        // stencil rather than assigning a negative rate to a neighbor.
+        const double diff = std::max({variance, drift * hp, -drift * hm});
+        const double weight = .5 * dt / (hm + hp);
+        left[i - 1] = -weight * (diff - drift * hp) / hm;
+        right[i] = -weight * (diff + drift * hm) / hp;
+        diag[i] = 1. + .5 * dt * p.rate - left[i - 1] - right[i];
+    }
+    auto advance = [&](bool implicit, double tau) {
+        for (int i = 1; i + 1 < m; ++i) {
+            rhs[i] = implicit
+                         ? value[i]
+                         : (2. - diag[i]) * value[i] - left[i - 1] * value[i - 1] - right[i] * value[i + 1];
+        }
+        // For a knock-in subtract an auxiliary knock-out whose rebate pays
+        // at expiry on a hit. Ordinary knock-outs pay when the barrier is hit.
+        rhs[hit] = rebate * (in ? std::exp(-p.rate * tau) : 1.);
+        rhs[far] = far_value(tau);
+        value = solve_tridiagonal(left, diag, right, rhs);
+    };
+    // The payoff may jump at the barrier. Dampen the first two intervals
+    // with backward Euler half steps before switching to Crank–Nicolson.
+    for (int i = 0; i < steps; ++i) {
+        if (i < 2) {
+            advance(true, (i + .5) * dt);
+            advance(true, (i + 1.) * dt);
         } else {
-            const double payoff = (opt == ::quant::OptionType::Call)
-                                      ? std::max(0.0, grid.spot[i] - params.strike)
-                                      : std::max(0.0, params.strike - grid.spot[i]);
-            V[i] = payoff;
+            advance(false, (i + 1.) * dt);
         }
     }
 
-    std::vector<double> a(M - 1), b(M), c(M - 1), d(M);
-    const double a_coef = 0.5 * sigma2;
-    const double b_coef = (r - q - 0.5 * sigma2);
-    const double c_coef = -r;
-    const double alpha = 0.25 * dt * (2.0 * a_coef / (dx * dx));
-    const double beta = 0.25 * dt * (b_coef / dx);
+    return interpolate(grid.spot, value, p.spot);
+}
 
-    for (int n = N; n-- > 0;) {
-        const double tau = (T - n * dt);
-        double lower_bc = 0.0;
-        double upper_bc = 0.0;
-        if (up_barrier) {
-            // lower boundary at S_min
-            if (opt == ::quant::OptionType::Call) {
-                lower_bc = 0.0;
-            } else {
-                lower_bc = params.strike * std::exp(-r * tau) - S_lower * std::exp(-q * tau);
-                lower_bc = std::max(lower_bc, 0.0);
-            }
-            upper_bc = params.barrier.rebate;
-        } else {
-            lower_bc = params.barrier.rebate;
-            if (opt == ::quant::OptionType::Call) {
-                upper_bc = S_upper * std::exp(-q * tau) - params.strike * std::exp(-r * tau);
-                upper_bc = std::max(upper_bc, 0.0);
-            } else {
-                upper_bc = 0.0;
-            }
-        }
+Values solve(const BarrierPdeParams& p, OptionType option) {
+    const int m = p.grid.num_space;
+    const int steps = p.grid.num_time;
+    if (m < 3 || steps < 1 || !p.log_space || !std::isfinite(p.grid.s_max_mult) || p.grid.s_max_mult <= 1. ||
+        !std::isfinite(p.grid.stretch) || p.grid.stretch < 0.)
+        throw std::invalid_argument("Invalid log grid for barrier PDE");
 
-        for (int i = 1; i < M - 1; ++i) {
-            a[i - 1] = -alpha + beta;
-            b[i] = 1.0 + 2.0 * alpha - 0.5 * dt * c_coef;
-            c[i] = -alpha - beta;
-            const double aa = alpha - beta;
-            const double bb = 1.0 - 2.0 * alpha + 0.5 * dt * c_coef;
-            const double cc = alpha + beta;
-            d[i] = aa * V[i - 1] + bb * V[i] + cc * V[i + 1];
-        }
+    const Contract term{option, p.barrier, p.spot, p.strike, p.rate, p.dividend, p.vol, p.time};
+    if (auto settled = term.resolved())
+        return *settled;
 
-        b[0] = 1.0;
-        d[0] = lower_bc;
-        c[0] = 0.0;
-        b[M - 1] = 1.0;
-        d[M - 1] = upper_bc;
-        a[M - 2] = 0.0;
+    const bool up = term.up();
+    const bool call = option == OptionType::Call;
+    const bool in = term.knock_in();
+    const bool no_surviving_payoff = up ? call && p.strike >= p.barrier.B : !call && p.strike <= p.barrier.B;
+    if (no_surviving_payoff && p.barrier.rebate == 0.)
+        return in ? term.vanilla() : Values{0., 0., 0.};
 
-        V = solve_tridiagonal(a, b, c, d);
+    // A cash payment on a hit has the same value at every strike. If
+    // the payoff forces a different mesh, keep the cash on the drift grid.
+    const double strip =
+        up == call && !no_surviving_payoff ? std::abs(lognormal::log_ratio(p.strike, p.barrier.B)) : 0.;
+    const bool separate = p.barrier.rebate > 0. && p.concentrate && p.grid.stretch == 0. && strip > 0. &&
+                          strip < p.vol * std::sqrt(p.time);
+    Values out = knockout(p, term, !no_surviving_payoff, separate ? 0. : p.barrier.rebate, strip);
+    if (separate) {
+        const auto cash = knockout(p, term, false, p.barrier.rebate, 0.);
+        out.price += cash.price;
+        out.delta += cash.delta;
+        out.gamma += cash.gamma;
     }
-    GridResult out{grid.spot, V, x_min, dx};
-    return out;
+    if (!in)
+        return out;
+    const Values vanilla = term.vanilla();
+    return {vanilla.price + p.barrier.rebate * std::exp(-p.rate * p.time) - out.price,
+            vanilla.delta - out.delta, vanilla.gamma - out.gamma};
 }
 
 } // namespace
 
-double price_barrier_crank_nicolson(const BarrierPdeParams& params, ::quant::OptionType opt) {
-    switch (params.barrier.type) {
-    case BarrierType::DownOut:
-    case BarrierType::UpOut: {
-        auto g = solve_knockout_grid(params, opt);
-        const double x0 = std::log(params.spot);
-        const double idx = (x0 - g.x_min) / g.dx;
-        if (idx <= 0.0)
-            return g.V.front();
-        if (idx >= static_cast<double>(g.S.size() - 1))
-            return g.V.back();
-        const int i0 = static_cast<int>(std::floor(idx));
-        const double w = idx - i0;
-        return (1.0 - w) * g.V[i0] + w * g.V[i0 + 1];
-    }
-    case BarrierType::DownIn:
-    case BarrierType::UpIn: {
-        BarrierPdeParams parity_params = params;
-        parity_params.barrier.type =
-            (params.barrier.type == BarrierType::DownIn) ? BarrierType::DownOut : BarrierType::UpOut;
-        const double ko_price = price_barrier_crank_nicolson(parity_params, opt);
-        const double vanilla = (opt == ::quant::OptionType::Call)
-                                   ? ::quant::bs::call_price(params.spot, params.strike, params.rate,
-                                                             params.dividend, params.vol, params.time)
-                                   : ::quant::bs::put_price(params.spot, params.strike, params.rate,
-                                                            params.dividend, params.vol, params.time);
-        const double rebate_discount = params.barrier.rebate * std::exp(-params.rate * params.time);
-        return vanilla + rebate_discount - ko_price;
-    }
-    }
-    throw std::logic_error("Unknown barrier type");
+double price_barrier_crank_nicolson(const BarrierPdeParams& p, OptionType opt) {
+    return barrier_detail::finite_price(solve(p, opt).price);
 }
 
-BarrierPdeGreeksResult price_barrier_crank_nicolson_greeks(const BarrierPdeParams& params,
-                                                           ::quant::OptionType opt) {
-    if (params.barrier.type == BarrierType::DownIn || params.barrier.type == BarrierType::UpIn) {
-        // Use parity for price; Greeks via small centered bump around spot on KO grid
-        auto ko_params = params;
-        ko_params.barrier.type =
-            (params.barrier.type == BarrierType::DownIn) ? BarrierType::DownOut : BarrierType::UpOut;
-        auto grid = solve_knockout_grid(ko_params, opt);
-        const double x0 = std::log(params.spot);
-        const double idx = (x0 - grid.x_min) / grid.dx;
-        if (idx <= 1.0 || idx >= static_cast<double>(grid.S.size() - 2)) {
-            double p = price_barrier_crank_nicolson(params, opt);
-            return BarrierPdeGreeksResult{p, 0.0, 0.0};
-        }
-        int i1 = static_cast<int>(std::floor(idx));
-        int i0 = i1 - 1;
-        int i2 = i1 + 1;
-        double S0 = params.spot;
-        double price = price_barrier_crank_nicolson(params, opt);
-        double delta = (grid.V[i2] - grid.V[i0]) / (grid.S[i2] - grid.S[i0]);
-        double gamma = 2.0 *
-                       ((grid.V[i2] - price) / (grid.S[i2] - S0) - (price - grid.V[i0]) / (S0 - grid.S[i0])) /
-                       (grid.S[i2] - grid.S[i0]);
-        return BarrierPdeGreeksResult{price, delta, gamma};
-    }
-    // Knock-out case: directly compute on knock-out grid
-    auto grid = solve_knockout_grid(params, opt);
-    const double x0 = std::log(params.spot);
-    const double idx = (x0 - grid.x_min) / grid.dx;
-    if (idx <= 1.0 || idx >= static_cast<double>(grid.S.size() - 2)) {
-        double p = price_barrier_crank_nicolson(params, opt);
-        return BarrierPdeGreeksResult{p, 0.0, 0.0};
-    }
-    int i1 = static_cast<int>(std::floor(idx));
-    int i0 = i1 - 1;
-    int i2 = i1 + 1;
-    double S0 = params.spot;
-    // Quadratic interpolation for price at S0
-    const double w = (S0 - grid.S[i1]) / (grid.S[i2] - grid.S[i1]);
-    const double price = (1.0 - w) * grid.V[i1] + w * grid.V[i2];
-    const double delta = (grid.V[i2] - grid.V[i0]) / (grid.S[i2] - grid.S[i0]);
-    const double gamma =
-        2.0 * ((grid.V[i2] - price) / (grid.S[i2] - S0) - (price - grid.V[i0]) / (S0 - grid.S[i0])) /
-        (grid.S[i2] - grid.S[i0]);
-    return BarrierPdeGreeksResult{price, delta, gamma};
+BarrierPdeGreeksResult price_barrier_crank_nicolson_greeks(const BarrierPdeParams& p, OptionType opt) {
+    const Values v = solve(p, opt);
+    if (!std::isfinite(v.delta) || !std::isfinite(v.gamma))
+        throw std::overflow_error("Non-finite barrier sensitivity");
+    return {barrier_detail::finite_price(v.price), v.delta, v.gamma};
 }
 
 } // namespace quant::pde

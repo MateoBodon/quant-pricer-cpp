@@ -115,6 +115,45 @@ adds a down-and-in call to a matching down-and-out call with no rebate.
 Each path pays exactly one vanilla payoff across the two contracts.
 Their prices must therefore sum to the vanilla call price.
 
+## Barrier rebates and grid resolution
+
+Consider an up-and-out call with spot 100, strike 120 and barrier
+119.5. Even at expiry the stock cannot finish above the strike
+without knocking out the call. All its value comes from a rebate
+of one unit paid at the first hit.
+
+With a 5% interest rate, no dividends, 0.5% volatility and 3.56 years
+remaining, the analytic rebate is **0.423647** and the first-hit
+integral gives a gamma of **−0.002322**. On the 801-node grid the
+price is close, but the estimated gamma still has the wrong sign.
+
+| Nodes | Price | Gamma |
+| ---: | ---: | ---: |
+| 801 | 0.4224 | +0.0020 |
+| 1,601 | 0.4233 | −0.0012 |
+| 3,201 | 0.4236 | −0.0021 |
+| 6,401 | 0.4236 | −0.0023 |
+
+The stock drifts close to the barrier with very little dispersion.
+A small change in spot can move many first hits across the expiry
+date. Refine both space and time before using the curvature. Check
+the distance to the far boundary separately. This comparison keeps
+the lower edge at 25 and uses one fewer time step than log spot nodes.
+
+```sh
+build/quant_cli barrier bs call up out 100 120 119.5 1 .05 0 .005 3.56
+for n in 801 1601 3201 6401; do
+  build/quant_cli barrier pde call up out 100 120 119.5 1 .05 0 .005 3.56 \
+    "$n" "$((n - 1))" 4 --json
+done
+```
+
+The [integral check](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/tests/test_python_barrier_fast.py)
+discounts a payment at each possible first-hit time, then integrates
+up to expiry. It also differentiates that density with the barrier
+held fixed. The [paired puts](product/BARRIER_PUT.md) give a second
+check in which the hedge changes direction after a hit.
+
 ## Knock-out calls and the stock control
 
 Consider a one-year down-and-out call. Spot and strike are both 100,
@@ -131,7 +170,8 @@ paths that survived. The survivors' terminal prices have a different
 distribution. On each survivor the adjusted payoff was
 
 ```text
-  max(S_T − 100, 0) + 100 − S_T
+  max(S_T − 100, 0)
+  + 100 − S_T
 = max(100 − S_T, 0)
 ```
 
@@ -270,19 +310,16 @@ python -IB python/examples/sobol_call.py
 
 The [example](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/python/examples/sobol_call.py)
 uses seeds 1 through 16 and 4,096 antithetic pairs per seed.
-Each cell gives the root mean square error of the 16 estimates
-relative to the analytic price, in price units.
+For each method, compare the 16 estimates with the analytic price
+and take the root mean square error in price units.
 
-| Sampling | Forward | Bridge |
-| --- | ---: | ---: |
-| Pseudorandom | 0.13430 | 0.14220 |
-| Shifted Sobol | 0.03543 | 0.00161 |
+- With independently shifted Sobol points, switching from forward
+  order to a bridge reduced the error from **0.03543 to 0.00161**.
+- With pseudorandom draws the error rose from 0.13430 to 0.14220.
 
-The program also prints the mean of the 16 prices and the standard
-error of that mean. With a bridge and independent shifts the mean
-was 7.96598 with standard error 0.00040. Switching to a bridge
-reduced the error for Sobol sampling. It gave no such improvement
-for the pseudorandom draws.
+The program also gives the mean of the 16 estimates and its standard
+error. For shifted Sobol points with a bridge the mean was 7.96598
+with a standard error of 0.00040.
 
 Pass `--json` to inspect every estimate. For each seed we also priced
 the option in one step using the same first draw. All 32 bridge

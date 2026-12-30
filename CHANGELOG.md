@@ -11,6 +11,14 @@
 
 ## Unreleased
 
+- The [barrier solver](docs/product/BARRIER_PUT.md) now differentiates
+  the correct contract and uses one price for scalar and Greek calls.
+  Rebuild the extension for `BarrierPdeParams`, `barrier_pde_greeks`
+  and `bs_delta_put`. The analytic and grid engines now agree on the
+  timing of rebates and the treatment of a barrier hit at inception.
+  The `barrier bs` and `barrier pde` commands reject malformed inputs
+  and preserve double precision in printed prices.
+
 - The [VaR report](docs/Design.md#daily-loss-forecasts) now places
   observations on their dates and can save the loss and threshold
   for each session with `--observations-csv`. Both risk commands
