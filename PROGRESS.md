@@ -2,6 +2,14 @@
 
 ## 2026-12-30
 
+[Ticket 109](docs/tickets/ticket-109_generated-reports.md) follows
+a loss from the input row to the chart and the saved forecast.
+A second check uncovered a scaling plot that survived a later
+one-thread run. The benchmark writer now checks the destination
+before replacing files. The reporting commands prepare their tables
+and figures together so that a failed plot leaves the earlier
+results intact.
+
 [Ticket 108](docs/tickets/ticket-108_heston-series.md) addresses
 a mismatch in the [Heston reports](data/README.md#fit-several-dates).
 The commands now use a common set of starting points and keep

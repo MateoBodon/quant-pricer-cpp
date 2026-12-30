@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""
-Convert Google Benchmark JSON into CSV + plots + manifest entries.
+"""Convert a pair of benchmark files into tables and figures.
+
+Use a fresh output directory for each run. Only a measurement at two
+or more thread counts can produce a scaling plot. Keep the raw JSON
+private because Google Benchmark may record the machine name.
 """
 from __future__ import annotations
 
@@ -22,12 +25,12 @@ from benchmark_protocol import (
     PROTOCOL,
     SOURCE,
     STEPS,
-    digest,
     milliseconds,
     parse_mc,
     positive,
 )
-from manifest_utils import describe_inputs, update_run
+from manifest_utils import MANIFEST_PATH, describe_inputs, update_run
+from report_files import stage_report
 
 
 def load_benchmarks(path: Path) -> List[Dict[str, Any]]:
@@ -165,7 +168,7 @@ def plot_replicates(df: pd.DataFrame, out_path: Path) -> None:
         "Barrier": "Knock-out call",
     }
     cols = [
-        ("std_error", "SE of mean price"),
+        ("std_error", "Standard error of the mean"),
         ("real_time_ms", "Time for 16 runs (ms)"),
     ]
     for i, payoff in enumerate(STEPS):
@@ -200,7 +203,13 @@ def plot_replicates(df: pd.DataFrame, out_path: Path) -> None:
             ax.spines[:].set_visible(False)
             for position, value in zip([1, 0], values):
                 ax.annotate(
-                    f"{value:.3g}",
+                    (
+                        f"{value:.3g}"
+                        if value >= 0.0001
+                        else np.format_float_positional(
+                            value, precision=3, unique=False, fractional=False, trim="-"
+                        )
+                    ),
                     (value, position),
                     xytext=(5, 0),
                     textcoords="offset points",
@@ -211,7 +220,7 @@ def plot_replicates(df: pd.DataFrame, out_path: Path) -> None:
     fig.text(
         0.03,
         0.065,
-        "Compare the two bars in each cell. Scales vary by contract. The error measures variation across runs.",
+        "Scales differ by contract. The standard error estimates the uncertainty in the mean of 16 prices.",
         size=9.6,
         color=INK,
     )
@@ -286,26 +295,31 @@ def plot_order(df: pd.DataFrame, out_path: Path) -> None:
     plt.close(fig)
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--mc-json", default="docs/artifacts/bench/bench_mc.json")
     ap.add_argument("--pde-json", default="docs/artifacts/bench/bench_pde.json")
     ap.add_argument("--out-dir", default="docs/artifacts/bench")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
+    try:
+        _report(Path(args.out_dir), Path(args.mc_json), Path(args.pde_json))
+    except (ArithmeticError, ValueError, OSError, RuntimeError) as exc:
+        ap.error(str(exc))
 
-    out_dir = Path(args.out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
 
-    mc_json = Path(args.mc_json)
-    pde_json = Path(args.pde_json)
-
+def _report(out_dir: Path, mc_json: Path, pde_json: Path) -> None:
+    root = Path(__file__).resolve().parents[1]
+    inputs = [
+        mc_json,
+        pde_json,
+        root / "benchmarks/bench_mc.cpp",
+        root / "benchmarks/bench_pde.cpp",
+        root / "scripts/benchmark_protocol.py",
+        Path(__file__),
+    ]
+    initial = describe_inputs(inputs)
     throughput_df, prices_df = parse_mc(load_benchmarks(mc_json))
     wall_df, psor_df, order_df = parse_pde(load_benchmarks(pde_json))
-
-    # Raw benchmark JSON can contain machine names. Only the content
-    # digest travels with the tables when plotting in another directory.
-    for frame in (throughput_df, prices_df):
-        frame[SOURCE] = digest(mc_json)
 
     outputs = {
         "bench_mc_pairs": (
@@ -317,34 +331,54 @@ def main() -> None:
         "bench_psor_iterations": (psor_df, plot_psor),
         "bench_pde_order": (order_df, plot_order),
     }
-    csvs, figures = [], []
-    for name, (table, render) in outputs.items():
-        csv = out_dir / f"{name}.csv"
-        table.to_csv(csv, index=False)
-        csvs.append(str(csv))
-        if render:
-            png = out_dir / f"{name}.png"
-            render(table, png)
-            figures.append(str(png))
-    root = Path(__file__).resolve().parents[1]
-    payload = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "protocol": PROTOCOL,
-        "inputs": describe_inputs(
-            [
-                mc_json,
-                pde_json,
-                root / "benchmarks/bench_mc.cpp",
-                root / "benchmarks/bench_pde.cpp",
-                root / "scripts/benchmark_protocol.py",
-                Path(__file__),
-            ]
-        ),
-        "csv": csvs,
-        "figures": figures,
-    }
-    update_run("benchmarks", payload, append=True, id_field="timestamp")
-    print(f"Wrote {len(csvs)} tables and {len(figures)} figures under {out_dir}")
+    tables = [out_dir / f"{name}.csv" for name in outputs]
+    figures = [
+        out_dir / f"{name}.png" for name, (_, render) in outputs.items() if render
+    ]
+    # A serial run produces no scaling figure. Even an unlisted figure
+    # from the last run can mislead readers opening this directory.
+    if out_dir.exists():
+        for path in out_dir.iterdir():
+            if not path.name.lower().startswith("bench_"):
+                continue
+            if path.suffix.lower() not in {".csv", ".png", ".json"}:
+                continue
+            if path.suffix.lower() == ".json" and path.resolve() in {
+                mc_json.resolve(),
+                pde_json.resolve(),
+            }:
+                continue
+            raise FileExistsError(
+                f"{path} belongs to an earlier run. Choose a fresh --out-dir."
+            )
+    with stage_report(inputs, [*tables, *figures], write_manifest=True) as (
+        staged,
+        sources,
+    ):
+        if initial != sources:
+            raise ValueError("The benchmark inputs changed while reading them")
+        # The tables carry the source digest without the host metadata.
+        for frame in (throughput_df, prices_df):
+            frame[SOURCE] = sources[0]["sha256"]
+        for name, (table, render) in outputs.items():
+            table.to_csv(staged[out_dir / f"{name}.csv"], index=False)
+            if render:
+                render(table, staged[out_dir / f"{name}.png"])
+        payload = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "protocol": PROTOCOL,
+            "inputs": sources,
+            "csv": [str(p) for p in tables],
+            "figures": [str(p) for p in figures],
+        }
+        update_run(
+            "benchmarks",
+            payload,
+            append=True,
+            id_field="timestamp",
+            staged_path=staged[MANIFEST_PATH],
+        )
+    print(f"Wrote {len(tables)} tables and {len(figures)} figures under {out_dir}")
 
 
 if __name__ == "__main__":

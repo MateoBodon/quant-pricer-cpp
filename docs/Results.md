@@ -201,9 +201,26 @@ The run used six replicates per path count. The generator estimated
 time per path and imposed inverse square root scaling on both methods.
 The ratios therefore repeat across the projected budgets for each payoff.
 The [current Python script](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/scripts/qmc_vs_prng_equal_time.py)
-preserves the projection columns for older readers. Its chart and
-companion `_measurements.csv` now show actual timings and price
-dispersion at each path count.
+keeps those columns for readers of the historical format.
+
+### Measuring pricing error
+
+The chart shows how much the estimates vary across runs at each
+path count, alongside the time each run took. To check accuracy,
+open the companion `_measurements.csv`. For the European call,
+`reference_price` gives the Black–Scholes value and `price_rmse`
+gives the root mean square distance of the individual estimates
+from it. Both are in price units.
+
+If all the estimates miss the price by the same amount, their
+sample standard deviation (`sd_price`) is zero. The RMSE still
+equals the size of the miss. More generally, for `n` runs, square
+the difference between the mean estimate and the reference, then
+add `(n − 1) / n` times the sample variance. The square root of that
+sum is the RMSE. The script has no independent price for the
+arithmetic Asian call, so its two reference columns are empty.
+
+### The earlier barrier benchmark
 
 The [separate barrier benchmark](https://github.com/MateoBodon/quant-pricer-cpp/blob/998539ea0b285ec104190634fac7ee3f84210f00/benchmarks/bench_mc.cpp#L127-L169)
 requested the terminal stock control for a down-and-out call. The

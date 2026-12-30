@@ -139,6 +139,15 @@ def main() -> None:
         )
         if single.returncode == 0 or "two paths" not in single.stderr:
             raise AssertionError("One path cannot give a sample standard error")
+        repeated = subprocess.run(
+            [*cmd, "--paths", "1000", "1000"],
+            cwd=repo_root,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if repeated.returncode == 0 or "only once" not in repeated.stderr:
+            raise AssertionError("Two results would share the same point on the chart")
         if csv_path.exists() or png_path.exists():
             raise AssertionError("Invalid path count left a report behind")
         subprocess.check_call(cmd, cwd=repo_root)

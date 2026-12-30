@@ -11,6 +11,19 @@
 
 ## Unreleased
 
+- The [VaR report](docs/Design.md#daily-loss-forecasts) now places
+  observations on their dates and can save the loss and threshold
+  for each session with `--observations-csv`. Both risk commands
+  reject ambiguous dates and duplicate return columns.
+- Use a [fresh directory](docs/RUNBOOK.md#timing-the-native-solvers)
+  for each benchmark. Reusing one could pair a new table with a plot
+  from an earlier run. With `CLEAN_ARTIFACTS=0`, the reproduction
+  script stops before the build if the benchmark folder is occupied.
+- The [sampling comparison](docs/Results.md#measuring-pricing-error)
+  now reports the European call’s root mean square pricing error
+  separately from the variation across runs. The Greeks command
+  rejects repeated path counts.
+
 - The [Heston series commands](data/README.md#fit-several-dates)
   now use the same loss and starting points as a single fit.
   The plot previously defaulted to volatility loss. Pass

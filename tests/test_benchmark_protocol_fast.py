@@ -1,10 +1,14 @@
 """Exercise native benchmark parsing and reject incomplete or mixed releases."""
 
 import json
+import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import benchmark_protocol as protocol
@@ -76,6 +80,51 @@ class BenchmarkProtocol(unittest.TestCase):
         cases[0]["pairs/s"] *= 2
         with self.assertRaises(ValueError):
             protocol.parse_mc(cases)
+
+    def test_serial_run_preserves_an_earlier_scaling_plot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            a, b = d / "mc.json", d / "pde.json"
+            a.write_text(json.dumps({"benchmarks": sample()}))
+            b.write_text('{"benchmarks":[]}')
+            out = d / "bench"
+            out.mkdir()
+            old = out / "bench_mc_pairs.png"
+            old.write_bytes(b"prior scaling result")
+            with patch.object(
+                figures, "parse_pde", return_value=(None, None, None)
+            ), self.assertRaisesRegex(FileExistsError, "fresh"):
+                figures._report(out, a, b)
+            self.assertEqual(list(out.iterdir()), [old])
+            self.assertEqual(old.read_bytes(), b"prior scaling result")
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "Bash driver")
+    def test_retained_benchmarks_stop_the_driver_before_the_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = (
+                Path(__file__).resolve().parents[1] / "scripts" / "reproduce_all.sh"
+            )
+            command = root / "scripts" / source.name
+            command.parent.mkdir()
+            shutil.copyfile(source, command)
+            bench = root / "docs" / "artifacts" / "bench"
+            bench.mkdir(parents=True)
+            prior = bench / "bench_mc.json"
+            prior.write_bytes(b"first run")
+            result = subprocess.run(
+                ["bash", str(command)],
+                env=dict(os.environ, CLEAN_ARTIFACTS="0"),
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("fresh checkout", result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(prior.read_bytes(), b"first run")
+            self.assertEqual(list(bench.parent.iterdir()), [bench])
 
     def test_archive_and_incomplete_new_run(self):
         with tempfile.TemporaryDirectory() as tmp:

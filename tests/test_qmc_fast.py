@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 import csv
+import hashlib
+import io
 import json
+import math
 import os
 import subprocess
 import sys
 import tempfile
+from contextlib import redirect_stderr
 from pathlib import Path
+from unittest.mock import patch
 
 
 def main() -> None:
@@ -75,6 +80,62 @@ def main() -> None:
                 float(row["sd_price"]) > 0 and float(row["seconds_per_run"]) > 0
             ):
                 raise AssertionError("Invalid sample count, price spread or timing")
+        # Recalculate the RMS error directly from the individual prices.
+        # Check it against the generator's sample-variance decomposition.
+        sys.path.insert(0, str(repo_root / "scripts"))
+        import qmc_vs_prng_equal_time as comparison
+
+        reference = 8.916037278572539
+        for row in measured:
+            if row["payoff"] == "asian":
+                assert not row["price_rmse"] and not row["reference_price"]
+                continue
+            assert math.isclose(
+                float(row["reference_price"]), reference, abs_tol=2e-14, rel_tol=0.0
+            )
+            n = int(row["paths"])
+            base = 101 + [256, 512, 1024, 2048].index(n) * 199
+            prices = [
+                comparison.estimator(
+                    comparison.MarketSpec(), n, row["method"], base + j * 991, "call", 1
+                )
+                for j in range(6)
+            ]
+            error = math.sqrt(sum((x - reference) ** 2 for x in prices) / len(prices))
+            assert math.isclose(
+                float(row["price_rmse"]), error, rel_tol=1e-10, abs_tol=3e-14
+            )
+        # A set of identical estimates can have zero dispersion and a large error.
+        assert comparison.pricing_error(9.0, 0.0, 10.0, 6) == 1.0
+        # A late error must leave both tables, the plot and the prior
+        # manifest together. Stop after the measured table is ready.
+        files = [
+            csv_path,
+            tmp_dir / "qmc_summary_measurements.csv",
+            png_path,
+            manifest_path,
+        ]
+        before = [hashlib.sha256(p.read_bytes()).digest() for p in files]
+        import report_files
+
+        with patch.object(report_files, "MANIFEST_PATH", manifest_path), patch.object(
+            comparison, "MANIFEST_PATH", manifest_path
+        ), patch.object(
+            comparison, "dispersion_over_replicates", return_value=(0.5, 8.5, 0.01)
+        ), patch.object(
+            comparison.plt.Figure, "savefig", side_effect=OSError("plot unavailable")
+        ), redirect_stderr(
+            io.StringIO()
+        ) as log:
+            try:
+                comparison.main(cmd[2:])
+            except SystemExit as failure:
+                assert failure.code == 2 and "plot unavailable" in log.getvalue()
+            else:
+                raise AssertionError("The writer accepted a missing figure")
+        assert [hashlib.sha256(p.read_bytes()).digest() for p in files] == before
+        assert not list(tmp_dir.glob(".report-*"))
+
         if not png_path.is_file():
             raise AssertionError("The measured dispersion figure is missing")
         manifest = json.loads(manifest_path.read_text())

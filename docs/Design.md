@@ -317,19 +317,38 @@ case tells you nothing about independence.
 
 Earlier builds treated `alpha` as the breach probability and overcounted
 transitions. Recompute both tests from the original indicators using
-the confidence level. The [rolling normal report](../scripts/report.py)
-uses the previous 250 returns for each forecast. Its default confidence
-is 99%. Supply a `ret` column of decimal returns, oldest first, with one
-row per session. Each forecast needs 250 earlier observations.
+the confidence level.
+
+### Daily loss forecasts
+
+The [report](../scripts/report.py) compares each loss with a forecast
+made from the previous 250 returns. At 99% confidence the threshold is
+2.32635 times their sample standard deviation, minus their mean. The
+code uses the full normal quantile. A loss above the threshold counts
+as a breach. A tie stays within the forecast.
+
+Give the report one row per session, oldest first. Enter a 1% gain
+as `0.01` in the `ret` column. Include a `date` column in `YYYY-MM-DD`
+format to see the calendar dates on the chart. Check for missing
+sessions before you run it. A list of dates alone cannot tell a
+holiday from a gap in your data.
 
 ```sh
 python scripts/report.py --returns-csv returns.csv \
-    --alpha 0.99 --output-png build/var.png
+    --alpha 0.99 --output-png build/var.png \
+    --observations-csv build/daily.csv
 ```
 
-A breach occurs when the next loss exceeds the forecast. A tie does
-not count. The CLI can draw the chart without the Python extension.
-Install the current extension to include the coverage tests.
+The optional table starts at `session=250`, the 251st return in the
+file. Each row gives the session index, date if supplied, return,
+loss, forecast (`var`) and a `breach` flag. To verify a point, take the
+250 rows **before** that session in the input file. Including the
+day being tested lets a large loss change its own threshold.
+
+The chart marks the breaches and gives the date of the largest
+difference between loss and forecast when dates are available.
+Install the current Python extension to include the coverage tests.
+You can produce the chart and table without it.
 
 ## Lookback observations
 
