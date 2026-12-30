@@ -42,9 +42,11 @@ inputs in the linked table.
 The archived equal-time Sobol table extrapolates price dispersion.
 Its `rmse` columns omit bias. The [European call check](Validation.md#sobol-sampling-and-the-first-path)
 compares individual estimates directly with the analytic price.
-The archived Heston simulation
-has a known variance update error. The old barrier benchmark requested
-a control that changes the payoff on surviving paths.
+The archived Heston simulation lost positive variance draws and
+counted sampling variance twice in the error estimate. For three
+variance updates on the same seeds, use the [Heston comparison](Validation.md#heston-prices-and-simulation-error).
+The old barrier benchmark requested a control that changes the payoff
+on surviving paths.
 
 The [results guide](Results.md) explains the evidence behind these
 limits. For a new build, use the [numerical checks](Validation.md).

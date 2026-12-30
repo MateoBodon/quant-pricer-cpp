@@ -12,21 +12,18 @@ to more contracts.
 
 ## Heston prices and variance
 
-The standalone calibration routine can return a negative call price
-with fixed parameters. A useful first test is the
-[one-year call](data/README.md#check-the-pricing-function-before-fitting-a-surface).
-Check the lower and upper bounds before attempting to recover an
-implied volatility. Compare the characteristic function and the two
-probability integrals with independent evaluations. A fit that leaves
-the parameter bounds should fail even if the optimizer stops normally.
+The [pricing check](data/README.md#check-the-pricing-function-before-fitting-a-surface)
+now agrees with an independent reference. A remaining question
+is how much prices can move when two sets of parameters give a
+similar fit. Hold out one expiry at a time and compare its prices
+with those from a simpler volatility curve. A small error on
+the fitted contracts provides no answer to that question.
 
-The [variance simulation](docs/Results.md#reading-the-archived-calculations)
-needs a separate test. Compare the simulated one-step distribution
-with the target probability of zero, mean and variance on both sides
-of the branch threshold. Then check the terminal price against the
-analytic integral over several time grids. Report the dispersion over
-independent runs so that time-step error and sampling noise can be
-distinguished.
+The [variance comparison](docs/Results.md#the-effect-of-a-negative-variance-step)
+shows how strongly the choice of Euler update can affect errors
+at equal path counts. An equal-time comparison would also need to
+measure the cost of sampling each variance law and checking the
+grid. Keep those costs separate from the reference integration.
 
 ## Observation dates and control variates
 

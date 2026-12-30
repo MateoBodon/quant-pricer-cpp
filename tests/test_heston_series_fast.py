@@ -11,14 +11,15 @@ from pathlib import Path
 def main() -> None:
     repo_root = Path(__file__).resolve().parents[1]
     script = repo_root / "scripts" / "heston_series_plot.py"
-    inputs = [
-        repo_root / "data" / "normalized" / "spy_20230601.csv",
-        repo_root / "data" / "samples" / "spx_20240614_sample.csv",
-    ]
-    for path in inputs:
-        if not path.exists():
-            raise FileNotFoundError(path)
+    sample = repo_root / "data" / "samples" / "spx_20240614_sample.csv"
     with tempfile.TemporaryDirectory() as tmp:
+        # Change only the date of the model input. This exercises the
+        # series reader without pooling contracts on different assets.
+        second = Path(tmp) / "second.csv"
+        second.write_text(
+            sample.read_text(encoding="utf-8").replace("2024-06-14", "2024-06-17"),
+            encoding="utf-8",
+        )
         out_dir = Path(tmp) / "heston"
         csv_path = out_dir / "params_series.csv"
         png_path = out_dir / "params_series.png"
@@ -26,8 +27,8 @@ def main() -> None:
             sys.executable,
             str(script),
             "--inputs",
-            str(inputs[0]),
-            str(inputs[1]),
+            str(second),
+            str(sample),
             "--metric",
             "price",
             "--fast",
@@ -50,10 +51,8 @@ def main() -> None:
 
         with csv_path.open(newline="") as fh:
             rows = list(csv.DictReader(fh))
-        if len(rows) < 2:
-            raise AssertionError(
-                "Heston params_series.csv should contain at least two dates"
-            )
+        if [row["date"] for row in rows] != ["2024-06-14", "2024-06-17"]:
+            raise AssertionError("Expected one row per date, earliest date first")
 
         columns = rows[0].keys()
         required_cols = {

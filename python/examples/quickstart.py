@@ -4,7 +4,7 @@
 Run with python -IB python/examples/quickstart.py after installing the
 extension. The examples use fixed parameters and write no reports.
 With a full checkout and developer dependencies, --diagnose-calibration
-checks a bound in the standalone script before fitting any parameters.
+compares two integration methods for a one-year Heston call.
 """
 from __future__ import annotations
 
@@ -115,7 +115,7 @@ def portfolio_risk_and_stress() -> None:
 
 
 def maybe_run_heston(repo_root: Path) -> None:
-    """Check the legacy calibration price without reading a surface or fitting a model."""
+    """Check both pricing routines without reading a surface or fitting a model."""
     optional_modules = ("matplotlib", "pandas", "scipy")
     missing = [
         name for name in optional_modules if importlib.util.find_spec(name) is None
@@ -123,7 +123,7 @@ def maybe_run_heston(repo_root: Path) -> None:
     if missing:
         print(
             "Missing optional packages "
-            f"({', '.join(missing)}), skipping calibration demo."
+            f"({', '.join(missing)}), skipping the comparison."
         )
         return
     scripts = repo_root / "scripts"
@@ -137,11 +137,23 @@ def maybe_run_heston(repo_root: Path) -> None:
     finally:
         sys.path.pop(0)
 
-    price = heston_call_price(100, 100, 0.01, 0, 1, (1.5, 0.04, 0.5, -0.5, 0.04))
-    print(f"Standalone calibration script, one-year call at spot 100: {price:,.2f}")
-    if not 0 <= price <= 100:
-        print(
-            "The call price must lie between 0 and 100. Discard the calibration results."
+    values = (1.5, 0.04, 0.5, -0.5, 0.04)
+    price = heston_call_price(100, 100, 0.01, 0, 1, values)
+    market = qp.HestonMarket()
+    market.spot, market.strike = 100, 100
+    market.rate, market.dividend, market.time = 0.01, 0, 1
+    params = qp.HestonParams()
+    params.kappa, params.theta, params.sigma, params.rho, params.v0 = values
+    native = qp.heston_call_analytic(market, params)
+    # QuantLib 1.42.1, adaptive integration, flat curves, 360 days on Actual/360.
+    reference = 7.688416300139927
+    print("One-year Heston call at spot and strike 100")
+    print(
+        f"  C++ {native:.10f}    Python {price:.10f}    QuantLib reference {reference:.10f}"
+    )
+    if not all(abs(x - reference) < 1e-8 for x in (price, native)):
+        raise ArithmeticError(
+            "Rebuild the extension and check the two integration methods."
         )
 
 
@@ -152,7 +164,7 @@ def main() -> None:
     parser.add_argument(
         "--diagnose-calibration",
         action="store_true",
-        help="Check a price bound in the standalone Python calibration script.",
+        help="Compare a Heston price from the library with the standalone calibration script.",
     )
     args = parser.parse_args()
     price_vanilla()

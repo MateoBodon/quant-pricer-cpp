@@ -51,7 +51,7 @@ class PythonHestonBatchDocsTest(unittest.TestCase):
         with mock.patch.object(module.importlib.util, "find_spec", return_value=None):
             with contextlib.redirect_stdout(output):
                 module.maybe_run_heston(REPO_ROOT)
-        self.assertIn("skipping calibration demo", output.getvalue())
+        self.assertIn("skipping the comparison", output.getvalue())
 
     def test_documented_validation_is_fail_closed(self) -> None:
         markets = np.array([[100.0, 100.0, 0.01, 0.0, 1.0]])

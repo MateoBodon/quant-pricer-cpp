@@ -28,6 +28,43 @@ class PythonHestonAnalyticBindingTest(unittest.TestCase):
             qp.bs_call(spot, strike, rate, dividend, vol, tenor), expected, places=12
         )
 
+    def test_euler_variance_conventions(self) -> None:
+        mc = qp.HestonMcParams()
+        market = qp.HestonMarket()
+        market.spot, market.strike, market.rate, market.dividend, market.time = (
+            100,
+            100,
+            0.01,
+            0,
+            1,
+        )
+        model = qp.HestonParams()
+        model.kappa, model.theta, model.sigma, model.rho, model.v0 = (
+            1.5,
+            0.04,
+            0.5,
+            -0.5,
+            0.04,
+        )
+        mc.mkt, mc.h = market, model
+        mc.seed, mc.num_paths = 2025, 128
+
+        def prices(steps):
+            mc.num_steps = steps
+            mc.scheme = qp.HestonScheme.Euler
+            a = qp.heston_call_qe_mc(mc)
+            mc.scheme = qp.HestonScheme.FullTruncation
+            b = qp.heston_call_qe_mc(mc)
+            return a.price, b.price
+
+        # A negative variance proposal can only affect the log return
+        # after it feeds into another variance step.
+        for n in (1, 2):
+            clipped, full = prices(n)
+            self.assertEqual(clipped, full)
+        clipped, full = prices(8)
+        self.assertGreater(clipped, full)
+
     def test_heston_analytic_surface_is_usable(self) -> None:
         params = qp.HestonParams()
         params.kappa, params.theta, params.sigma, params.rho, params.v0 = (
@@ -40,11 +77,14 @@ class PythonHestonAnalyticBindingTest(unittest.TestCase):
         market = qp.HestonMarket()
         market.spot, market.strike = 100.0, 95.0
         market.rate, market.dividend, market.time = 0.015, 0.005, 0.75
+        # QuantLib 1.42.1, 270 days on Actual/360 with continuous rates.
+        # Adaptive, fitted and COS engines agree. Invert the reference with
+        # the Black–Scholes formula using the same dividend yield.
         self.assertAlmostEqual(
-            qp.heston_call_analytic(market, params), 9.576102069082546, places=12
+            qp.heston_call_analytic(market, params), 9.576101984454931, places=12
         )
         self.assertAlmostEqual(
-            qp.heston_implied_vol(market, params), 0.1895560629312405, places=12
+            qp.heston_implied_vol(market, params), 0.18955606022231425, places=12
         )
 
 

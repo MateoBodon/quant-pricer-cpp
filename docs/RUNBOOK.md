@@ -70,6 +70,24 @@ account is needed for the examples here.
 For memory and undefined behavior checks on supported compilers, configure
 a separate directory with `-DQUANT_ENABLE_SANITIZERS=ON` and OpenMP off.
 
+## Check a Heston installation
+
+With the extension and developer packages installed, compare one
+price from the standalone calibration script with the library and
+an independent reference.
+
+```sh
+python -IB python/examples/quickstart.py --diagnose-calibration
+build/unit_tests --gtest_filter='HestonAnalytic.*:HestonMc.*'
+```
+
+The three prices should round to **7.6884163001**. If the installed
+extension comes from an earlier build, reinstall from this checkout.
+The [curve and simulation checks](Validation.md#heston-prices-and-simulation-error)
+cover short expiries and alternative treatments of negative variance.
+The [calibration guide](../data/README.md) describes parameter limits
+and the differences between full and fast fits.
+
 ## Timing and sampling error
 
 After building `quant_cli`, run `bash scripts/demo.sh --commands`.

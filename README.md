@@ -51,8 +51,8 @@ and **24** for holding to expiry.
 
 The [v0.4.0 wheels](https://github.com/MateoBodon/quant-pricer-cpp/releases/tag/v0.4.0)
 predate the corrections to sensitivities, early exercise, barriers,
-Asian options, Sobol sampling and risk statistics. The version string
-is still 0.4.0.
+Asian options, Sobol sampling, Heston pricing and risk statistics.
+The version string is still 0.4.0.
 Record the commit from `git rev-parse HEAD` with your results.
 
 Start in a fresh directory with Git, CMake, a C++20 compiler and
@@ -96,6 +96,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DQUANT_ENABLE_OPENMP=OFF
 cmake --build build --target unit_tests quant_cli -j 1
 build/unit_tests --gtest_filter='BlackScholes*:PortfolioRisk.*:AmericanFast.*:Barrier.*'
 build/unit_tests --gtest_filter='Asian.*:RiskBacktest.*:Lookback.*:MonteCarloFast.*'
+build/unit_tests --gtest_filter='HestonAnalytic.*'
 build/quant_cli bs 98 100 0.05 0.01 0 1 call --json
 build/quant_cli bs 99 100 0.05 0.01 0 1 call --json
 ```
@@ -126,33 +127,36 @@ seeds. Switch from forward order to a Brownian bridge and the
 first draw fixes the terminal stock price. The other draws matter
 for contracts that depend on the path.
 
-## Price several Heston contracts
+## Check a Heston price across strikes
 
-Use `heston_call_metrics_batch` for analytic call prices and
-Black–Scholes implied volatilities. Supply markets as
-`(spot, strike, rate, dividend, time)` and parameters as
-`(kappa, theta, sigma, rho, v0)`. One market row can serve several
-models, or one parameter row can serve several markets. Otherwise
-the function pairs rows in order. For every combination use
-`heston_call_metrics_grid`.
+A call with a strike of 106 pays at least as much as a call struck
+at 108 on every path. The old integration rule reversed their prices
+with seven days left. The [two-strike check](https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Results.html#heston-strike-check)
+shows how the error arose. The [comparison with QuantLib](https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Validation.html#heston-reference)
+checks the full price curve, including the puts.
 
-Pass the market matrix and the parameter matrix as the two arguments.
-The library assigns threads internally. Both functions share a
-process-wide four-worker budget. `heston_analytic_batch_policy()` reports
-the limits.
+For several contracts, pass two matrices to `heston_call_metrics_batch`.
 The [Python example](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/python/examples/quickstart.py)
-prices three contracts with one model.
+uses one parameter row for three markets.
+
+- Market rows contain `(spot, strike, rate, dividend, time)`.
+- Model rows contain `(kappa, theta, sigma, rho, v0)`.
+
+The function pairs rows in order and reuses a single row on either
+side. It returns each call price and its Black–Scholes implied
+volatility. Use `heston_call_metrics_grid` for every combination.
+Both functions share a process-wide four-worker budget. Inspect
+`heston_analytic_batch_policy()` for the worker limits.
 
 <a name="check-the-assumptions"></a>
 
 ## Numerical limits
 
-- The [Heston integration rule](https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Results.html#heston-strike-check)
-  can make a short-dated call more expensive when its strike rises.
-  Check these prices independently. The quadratic-exponential
-  simulation can set positive variance draws to zero.
-  The [separate Python calibration script](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/data/README.md)
-  can return a negative call price.
+- Near a Heston call’s price bounds, rounding can erase the time
+  value needed to infer volatility. Use `heston_calls_analytic_batch`
+  for prices alone. If you fitted parameters with an earlier version,
+  [check the pricing routine](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/data/README.md)
+  before fitting again.
 - On earlier builds, set `control_variate` to false for barrier Monte
   Carlo. A [knock-out call](docs/Validation.md) could otherwise produce
   the payoff of a put.
@@ -174,4 +178,5 @@ for open questions.
 [Contributing](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/CONTRIBUTING.md)
 
 Codex prepared the guides and implemented and tested the corrections
-to sensitivities, early exercise, Monte Carlo pricing and risk statistics.
+to sensitivities, exercise decisions, Heston pricing and calibration,
+Monte Carlo estimates and risk statistics.

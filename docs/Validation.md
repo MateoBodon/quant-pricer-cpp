@@ -289,3 +289,88 @@ the option in one step using the same first draw. All 32 bridge
 prices agreed with the corresponding one-step prices to 11 decimal
 places. A barrier can be crossed between those endpoints, so the
 same reduction to one draw would lose information.
+
+<a name="heston-reference"></a>
+
+## Heston prices and simulation error
+
+A seven-day call at strike 106 should cost more than the same call
+at 108 if the stock can finish above 106. The [earlier prices](https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Results.html#heston-strike-check)
+failed that test. To check the shape of a full curve and compare
+each price with QuantLib, install the [current source](../README.md)
+and run the following commands.
+
+```sh
+python -m pip install QuantLib==1.42.1
+python -IB python/examples/check_heston.py
+```
+
+The first grid contains the 868 contracts used to diagnose the
+integration error. The second changes the parameters, strikes and
+dates and adds 273 contracts. Each contract has a call and a put.
+The checker compares two QuantLib methods. If either fails or they
+differ by more than 10⁻⁷ price units, it tries a cosine expansion.
+Without an agreeing pair the comparison fails. Add `--json` to see
+every price, exception and choice of reference.
+
+There is a second way to catch a bad price even when two solvers
+agree. Compare a call spread with the discounted difference in
+strikes. That is the most it can be worth. The checker also tests
+intrinsic and upper bounds, strike ordering, convexity and put–call
+parity. It allows 10⁻⁸ for rounding in these tests.
+
+### The size of a time step
+
+A simulation adds two sources of error. Drawing more paths reduces
+sampling noise. It cannot fix a poor approximation to the change in
+variance over a time step. To examine both effects, build `quant_cli`
+as in the [README](../README.md) and run the comparison from the
+repository root.
+
+```sh
+python -m pip install -r requirements-artifacts.txt
+python scripts/heston_qe_vs_analytic.py \
+    --quant-cli build/quant_cli --full-truncation \
+    --paths 8192 --seed 2025 --repeats 16 \
+    --csv build/heston/runs.csv \
+    --output build/heston/errors.png --skip-manifest
+```
+
+For each of three calls the [script](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/scripts/heston_qe_vs_analytic.py)
+prices the same payoff on 8, 16, 32, 64 and 128 steps. Each run
+uses 8,192 antithetic pairs. All three methods use seeds
+2025 through 2040. The common draws make the comparisons paired.
+Estimates on different grids can also be correlated.
+
+- `runs.csv` gives the price, sampling error and implied volatility
+  for each run. If a noisy price has no implied volatility, the price
+  stays in the comparison and `iv_failure` gives the reason.
+  `cli_warning` retains any warning from the simulator.
+- `runs_summary.csv` gives the mean signed price error, its standard
+  error across seeds and the square root of the mean squared error.
+  It counts runs with warnings. The volatility summary requires
+  a successful inversion for every run in the group.
+- `errors.png` shows the direction of the pricing errors above their
+  typical sizes. In the base case the root mean square error for
+  QE-M rises from 0.0603 at 32 steps to 0.0664 at 64. A finer grid
+  need not give a smaller measured error in a finite sample.
+
+A warning that the simulation and integral disagree means their
+distance exceeds both 0.001 price units and five estimated sampling
+errors. Check the time grid and the reference price before increasing
+the path count. A zero sample spread can also trigger a warning
+when a rare payoff goes unobserved.
+
+With a single seed the script reports the run’s own standard error
+and leaves RMSE blank. For the [archived base comparison](https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Results.html#heston-simulation),
+use 80,000 pairs, 64 steps and seed 2025.
+
+```sh
+build/quant_cli heston 1.5 .04 .5 -.5 .04 \
+    100 100 .01 0 1 80000 64 2025 \
+    --mc --heston-qe --rng=counter --json
+```
+
+The [mathematical notes](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/Heston.md)
+derive the tail bound used in integration and explain why the QE
+simulation can reject a time grid before drawing a path.

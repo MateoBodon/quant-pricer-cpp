@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""
-Run Heston calibration across multiple normalized option surfaces.
+"""Fit one Heston surface per date and save the estimates in one table.
 
-For each input CSV (matching `scripts/data/schema.md`) the script emits the same
-artifacts as `calibrate_heston.py` plus a consolidated CSV summarising the time
-series of parameters.
+Supply one normalized CSV per valuation date. All files must refer to the
+same underlying for a meaningful comparison. The schema contains no ticker,
+so check this before fitting. This command defaults to price loss.
 
-Usage:
-  ./scripts/calibrate_heston_series.py --pattern 'data/normalized/spx_*.csv'
-  ./scripts/calibrate_heston_series.py --inputs data/samples/spx_20240614_sample.csv --fast
+For example, with a local directory named surfaces,
+    python scripts/calibrate_heston_series.py --input-dir surfaces --pattern '*.csv' \
+        --artifacts-dir results --output results/series.csv --skip-manifest
+
+Use a fresh output directory. A later fit can fail after earlier dates
+have written their individual results. Check for a successful exit before
+using the combined series.
 """
 from __future__ import annotations
 
@@ -25,6 +28,7 @@ from calibrate_heston import (
     CalibrationConfig,
     calibrate_surface,
     save_calibration_outputs,
+    trade_date,
 )
 from manifest_utils import ARTIFACTS_ROOT, describe_inputs, update_run
 
@@ -38,14 +42,25 @@ def resolve_inputs(inputs: Iterable[str], pattern: str, input_dir: str) -> List[
         if not Path(pattern).anchor:
             search_pattern = str(Path(input_dir) / pattern)
         paths = [Path(p) for p in sorted(glob.glob(search_pattern))]
-    resolved = [p for p in paths if p.exists()]
-    if not resolved:
+    if not paths:
         raise FileNotFoundError(f"No input CSV files matched pattern '{pattern}'")
-    return resolved
+    # Both series commands name per-surface files by date. Check all dates
+    # before the first fit so one input cannot overwrite another.
+    seen = {}
+    for path in paths:
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing input surface: {path}")
+        date = trade_date(pd.read_csv(path, usecols=["date"])["date"])
+        if date in seen:
+            raise ValueError(f"Duplicate trade date {date} in {seen[date]} and {path}")
+        seen[date] = path
+    return paths
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(
+        description="Fit Heston to one option surface per date."
+    )
     ap.add_argument(
         "--inputs",
         nargs="*",
@@ -73,16 +88,28 @@ def main() -> None:
         help="Directory for per-date artifacts",
     )
     ap.add_argument("--metric", choices=["price", "vol"], default="price")
-    ap.add_argument("--fast", action="store_true", help="FAST mode for CI")
+    ap.add_argument(
+        "--fast",
+        action="store_true",
+        help="Keep up to three strikes at each end of every expiry, including both sides. Skip full-fit accuracy checks.",
+    )
     ap.add_argument("--seed", type=int, default=11)
     ap.add_argument("--retries", type=int, default=4)
     ap.add_argument("--max-evals", type=int, default=200)
-    ap.add_argument("--weight", choices=["iv", "vega", "bidask"], default="iv")
+    ap.add_argument(
+        "--weight",
+        choices=["iv", "vega", "bidask"],
+        default="iv",
+        help="Volatility fits require iv weights.",
+    )
     ap.add_argument("--feller-warn", action="store_true")
     ap.add_argument(
         "--param-transform",
         choices=["none", "exp", "sigmoid"],
         default="none",
+    )
+    ap.add_argument(
+        "--skip-manifest", action="store_true", help="Suppress manifest updates"
     )
     args = ap.parse_args()
 
@@ -106,17 +133,12 @@ def main() -> None:
             param_transform=args.param_transform,
         )
         metrics, surface, diagnostics = calibrate_surface(df, config)
-        metrics["weight_mode"] = config.weight_mode
-        metrics["param_transform"] = config.param_transform
+        for warning in diagnostics["warnings"]:
+            print(warning)
         metrics["diagnostics"] = diagnostics
         metrics["input"] = str(path)
         outputs = save_calibration_outputs(surface, metrics, output_dir, args.fast)
         params = metrics["params"]
-        if config.feller_warn and float(metrics["feller"]) < 0.0:
-            warn_msg = f"WARNING: Feller condition violated ({metrics['feller']:.4f}) for {surface['date'].iloc[0]}"
-            print(warn_msg)
-            diagnostics.setdefault("warnings", []).append(warn_msg)
-        diagnostics.setdefault("warnings", [])
         diag_entries = {
             "date": surface["date"].iloc[0].isoformat(),
             **diagnostics,
@@ -176,8 +198,13 @@ def main() -> None:
         "entries": rows,
         "diagnostics": diagonals,
     }
-    update_run("heston_series", manifest_entry)
+    if not args.skip_manifest:
+        update_run("heston_series", manifest_entry)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ArithmeticError, ValueError, RuntimeError, OSError) as exc:
+        print(f"Heston series failed: {exc}", file=sys.stderr)
+        sys.exit(2)

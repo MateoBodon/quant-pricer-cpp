@@ -34,8 +34,18 @@ the following assumptions against the input.
   nonpositive bid or ask prices and, by default, maturities shorter
   than one day. Check for crossed quotes and consistent dates separately.
 
-The [sample and pricing check](../../data/README.md) explain why the
-standalone Heston calibration results are unreliable.
-Its price targets come from `mid_iv`, while the optional `bidask`
-weighting uses the spread. Keep the original input and conversion
-record together in permitted local storage.
+## Fitting the surface
+
+The [Heston fit](../../data/README.md) requires one underlying
+and one valuation date per file. Supply positive maturities, spots,
+strikes and input volatilities. Include each combination of strike,
+expiry and option side once.
+
+The script converts `mid_iv` to a Black–Scholes price using the
+specified option side. For `--weight bidask` it also needs a
+nonnegative bid and a positive ask at least as high as the bid.
+It checks these quotes before selecting strikes in fast mode.
+The spread changes the weight of the price error.
+
+Keep the original input and conversion record together in
+permitted local storage.

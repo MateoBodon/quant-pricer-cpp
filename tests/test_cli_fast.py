@@ -729,6 +729,29 @@ def smoke_cli(cli: Path) -> None:
     )
     assert heston_mc["std_error"] > 0.0
     assert heston_mc["abs_error"] >= 0.0
+    assert heston_mc["scheme"] == "qe"
+    short = [*heston_args[:-3], "128", "8", "2025"]
+    assert run_cli_json(cli, *short)["price"] == heston_analytic
+    for flag in (
+        "--heston-qe",
+        "--heston-euler",
+        "--heston-full-truncation",
+        "--rng=counter",
+        "--ci",
+        "--no-anti",
+    ):
+        result = subprocess.run(
+            [str(cli), *short, flag, "--json"], text=True, capture_output=True
+        )
+        assert result.returncode != 0 and not result.stdout
+        assert flag in result.stderr and "requires --mc" in result.stderr
+    clipped, full = [
+        run_cli_json(cli, *short, "--mc", "--heston-" + scheme, "--rng=counter")
+        for scheme in ("euler", "full-truncation")
+    ]
+    assert clipped["scheme"] == "euler" and full["scheme"] == "full-truncation"
+    assert clipped["price"] != full["price"]
+    assert clipped["analytic"] == full["analytic"]
 
     # Risk metrics
     risk_json = run_cli_json(

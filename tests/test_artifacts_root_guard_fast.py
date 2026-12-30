@@ -46,15 +46,15 @@ def main() -> None:
     artifacts_root = repo_root / "artifacts"
     before = _snapshot_files(artifacts_root)
 
-    inputs = [
-        repo_root / "data" / "normalized" / "spy_20230601.csv",
-        repo_root / "data" / "samples" / "spx_20240614_sample.csv",
-    ]
-    for path in inputs:
-        if not path.exists():
-            raise FileNotFoundError(path)
-
+    sample = repo_root / "data" / "samples" / "spx_20240614_sample.csv"
     with tempfile.TemporaryDirectory() as tmp:
+        # Change only the date of the model input. This exercises the
+        # series reader without pooling contracts on different assets.
+        second = Path(tmp) / "second.csv"
+        second.write_text(
+            sample.read_text(encoding="utf-8").replace("2024-06-14", "2024-06-17"),
+            encoding="utf-8",
+        )
         tmp_dir = Path(tmp)
 
         _run(
@@ -93,8 +93,8 @@ def main() -> None:
                 sys.executable,
                 str(repo_root / "scripts" / "heston_series_plot.py"),
                 "--inputs",
-                str(inputs[0]),
-                str(inputs[1]),
+                str(second),
+                str(sample),
                 "--metric",
                 "price",
                 "--fast",

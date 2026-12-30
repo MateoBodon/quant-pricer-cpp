@@ -922,85 +922,106 @@ int main(int argc, char** argv) {
     } else if (engine == "heston") {
         if (argc < 15) {
             std::cerr << "heston <kappa> <theta> <sigma_v> <rho> <v0> <S> <K> <r> <q> <T> <paths> <steps> "
-                         "<seed> [--mc] [--json]\n";
+                         "<seed> [--json] [--mc [--heston-qe|--heston-euler|--heston-full-truncation] "
+                         "[--no-anti] [--rng=counter|pcg64] [--ci]]\n";
             return 1;
         }
-        quant::heston::Params h{std::atof(argv[2]), std::atof(argv[3]), std::atof(argv[4]),
-                                std::atof(argv[5]), std::atof(argv[6])};
-        quant::heston::MarketParams mkt{std::atof(argv[7]), std::atof(argv[8]), std::atof(argv[9]),
-                                        std::atof(argv[10]), std::atof(argv[11])};
-        std::uint64_t paths = static_cast<std::uint64_t>(std::atoll(argv[12]));
-        int steps = std::max(1, std::atoi(argv[13]));
-        std::uint64_t seed = static_cast<std::uint64_t>(std::atoll(argv[14]));
-        quant::heston::McParams mc_params{mkt, h, paths, seed, steps, true};
-        mc_params.scheme = quant::heston::McParams::Scheme::QE;
-        mc_params.rng = quant::rng::Mode::Counter;
-        bool show_ci = false;
-        bool use_mc = false;
-        bool json = false;
-        for (int idx = 15; idx < argc; ++idx) {
-            std::string flag = argv[idx];
-            if (flag == "--mc") {
-                use_mc = true;
-            } else if (flag == "--json") {
-                json = true;
-            } else if (flag == "--ci") {
-                show_ci = true;
-            } else if (flag == "--no-anti") {
-                mc_params.antithetic = false;
-            } else if (flag == "--heston-qe") {
-                mc_params.scheme = quant::heston::McParams::Scheme::QE;
-            } else if (flag == "--heston-euler") {
-                mc_params.scheme = quant::heston::McParams::Scheme::Euler;
-            } else if (flag.rfind("--rng=", 0) == 0) {
-                std::string value = flag.substr(6);
-                try {
-                    mc_params.rng = parse_rng_mode(value);
-                } catch (const std::exception& ex) {
-                    std::cerr << ex.what() << "\n";
+        try {
+            quant::heston::Params h{parse_finite(argv[2]), parse_finite(argv[3]), parse_finite(argv[4]),
+                                    parse_finite(argv[5]), parse_finite(argv[6])};
+            quant::heston::MarketParams mkt{parse_finite(argv[7]), parse_finite(argv[8]),
+                                            parse_finite(argv[9]), parse_finite(argv[10]),
+                                            parse_finite(argv[11])};
+            const auto paths = parse_count<std::uint64_t>(argv[12]);
+            const int steps = positive_int(argv[13]);
+            const auto seed = parse_count<std::uint64_t>(argv[14]);
+            quant::heston::McParams mc_params{mkt, h, paths, seed, steps, true};
+            bool show_ci = false;
+            bool use_mc = false;
+            bool json = false;
+            std::string simulation_flag;
+            for (int idx = 15; idx < argc; ++idx) {
+                std::string flag = argv[idx];
+                if (flag != "--mc" && flag != "--json")
+                    simulation_flag = flag;
+                if (flag == "--mc") {
+                    use_mc = true;
+                } else if (flag == "--json") {
+                    json = true;
+                } else if (flag == "--ci") {
+                    show_ci = true;
+                } else if (flag == "--no-anti") {
+                    mc_params.antithetic = false;
+                } else if (flag == "--heston-qe") {
+                    mc_params.scheme = quant::heston::McParams::Scheme::QE;
+                } else if (flag == "--heston-euler") {
+                    mc_params.scheme = quant::heston::McParams::Scheme::Euler;
+                } else if (flag == "--heston-full-truncation") {
+                    mc_params.scheme = quant::heston::McParams::Scheme::FullTruncation;
+                } else if (flag.rfind("--rng=", 0) == 0) {
+                    mc_params.rng = parse_rng_mode(flag.substr(6));
+                } else {
+                    std::cerr << "Unknown flag " << flag << "\n";
                     return 1;
                 }
-            } else {
-                std::cerr << "Unknown flag " << flag << "\n";
-                return 1;
             }
-        }
-        const double analytic = quant::heston::call_analytic(mkt, h);
-        if (!use_mc) {
-            print_scalar(analytic, json);
+            std::cout << std::setprecision(std::numeric_limits<double>::max_digits10);
+            if (!use_mc) {
+                if (!simulation_flag.empty())
+                    throw std::invalid_argument(simulation_flag + " requires --mc for Heston simulation");
+                print_scalar(quant::heston::call_analytic(mkt, h), json);
+                return 0;
+            }
+            using Scheme = quant::heston::McParams::Scheme;
+            const bool truncated = mc_params.scheme == Scheme::FullTruncation;
+            const bool qe = mc_params.scheme == Scheme::QE;
+            const auto res = quant::heston::call_qe_mc(mc_params);
+            const double analytic = quant::heston::call_analytic(mkt, h);
+            const double err = std::abs(res.price - analytic);
+            const double tolerance = std::max(1e-3, 5.0 * res.std_error);
+            if (err > tolerance) {
+                std::cerr << "warning: simulation and quadrature differ by " << err
+                          << ". Check the time grid and the accuracy of the integral.\n";
+            }
+            if (res.std_error == 0 && mkt.time > 0 && h.sigma > 0 &&
+                (h.v0 > 0 || (h.kappa > 0 && h.theta > 0)))
+                std::cerr << "warning: the sample shows no variation. Rare payoffs may be missing.\n";
+            const double half_width = quant::math::kZ95 * res.std_error;
+            const double ci_low = res.price - half_width;
+            const double ci_high = res.price + half_width;
+            if (!std::isfinite(err) || !std::isfinite(ci_low) || !std::isfinite(ci_high))
+                throw std::overflow_error("Nonfinite Heston comparison or sampling interval");
+            if (json) {
+                std::cout << "{\"price\":" << res.price << ",\"std_error\":" << res.std_error
+                          << ",\"ci_low\":" << ci_low << ",\"ci_high\":" << ci_high
+                          << ",\"analytic\":" << analytic << ",\"abs_error\":" << err << ",\"rng\":\""
+                          << rng_name(mc_params.rng) << "\""
+                          << ",\"scheme\":\""
+                          << (qe          ? "qe"
+                              : truncated ? "full-truncation"
+                                          : "euler")
+                          << "\""
+                          << "}\n";
+            } else {
+                std::cout << res.price;
+                if (show_ci) {
+                    std::cout << " (se=" << res.std_error << ", approximate 95% sampling interval=[" << ci_low
+                              << ", " << ci_high << "])";
+                } else {
+                    std::cout << " (se=" << res.std_error << ")";
+                }
+                std::cout << " (analytic=" << analytic << ", |err|=" << err
+                          << ", rng=" << rng_name(mc_params.rng) << ", scheme="
+                          << (qe          ? "QE-M"
+                              : truncated ? "full-truncation Euler"
+                                          : "clipped Euler")
+                          << ")\n";
+            }
             return 0;
+        } catch (const std::exception& ex) {
+            std::cerr << ex.what() << "\n";
+            return 1;
         }
-        auto res = quant::heston::call_qe_mc(mc_params);
-        const double err = std::abs(res.price - analytic);
-        const double tolerance = std::max(1e-3, 5.0 * res.std_error);
-        if (err > tolerance) {
-            std::cerr << "warning: Heston MC deviates from analytic price by " << err
-                      << " (tolerance=" << tolerance << "); treat MC output as diagnostic only.\n";
-        }
-        const double half_width = quant::math::kZ95 * res.std_error;
-        const double ci_low = res.price - half_width;
-        const double ci_high = res.price + half_width;
-        if (json) {
-            std::cout << "{\"price\":" << res.price << ",\"std_error\":" << res.std_error
-                      << ",\"ci_low\":" << ci_low << ",\"ci_high\":" << ci_high
-                      << ",\"analytic\":" << analytic << ",\"abs_error\":" << err << ",\"rng\":\""
-                      << (mc_params.rng == quant::rng::Mode::Counter ? "counter" : "mt19937") << "\""
-                      << ",\"scheme\":\""
-                      << (mc_params.scheme == quant::heston::McParams::Scheme::QE ? "qe" : "euler") << "\""
-                      << "}\n";
-        } else {
-            std::cout << res.price;
-            if (show_ci) {
-                std::cout << " +/- " << res.std_error << " (95% CI=[" << ci_low << ", " << ci_high << "])";
-            } else {
-                std::cout << " (se=" << res.std_error << ")";
-            }
-            std::cout << " (analytic=" << analytic << ", |err|=" << err
-                      << ", rng=" << (mc_params.rng == quant::rng::Mode::Counter ? "counter" : "mt19937")
-                      << ", scheme="
-                      << (mc_params.scheme == quant::heston::McParams::Scheme::QE ? "QE" : "Euler") << ")\n";
-        }
-        return 0;
     } else if (engine == "risk") {
         if ((argc != 11 && argc != 12) || std::string_view(argv[2]) != "gbm" ||
             (argc == 12 && std::string_view(argv[11]) != "--json")) {
