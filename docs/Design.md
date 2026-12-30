@@ -385,6 +385,13 @@ them unreliable. If every pair starts in the same state, the two
 models fit equally well by construction. A zero statistic in that
 case tells you nothing about independence.
 
+The [exact calculation](Coverage.md) uses the same three statistics.
+It fixes the observed breach count for the independence test. For
+the other two, it allows both the count and the order to vary.
+The combined statistic here uses all observations for frequency.
+Conditioning that part on the first outcome would give a different
+statistic.
+
 Earlier builds treated `alpha` as the breach probability and overcounted
 transitions. Recompute both tests from the original indicators using
 the confidence level.
@@ -419,6 +426,20 @@ The chart marks the breaches and gives the date of the largest
 difference between loss and forecast when dates are available.
 Install the current Python extension to include the coverage tests.
 You can produce the chart and table without it.
+
+To use the exact tests on the same forecasts, pass the file and
+the confidence level used to generate it. The table does not
+record confidence.
+
+```sh
+python3 scripts/coverage_exact.py --alpha 0.99 \
+  --observations-csv build/daily.csv
+```
+
+For a dated series, add `--by-year` to see each calendar year
+alongside the full period. The [euro study](Coverage.md) shows
+how to interpret the difference between the frequency and
+independence tests.
 
 ## Lookback observations
 

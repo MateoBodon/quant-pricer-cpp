@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'">
+<title>Euro losses and the 99% forecast · Quant Pricer</title>
+<style>
+:root{--paper:#fcfdfb;--ink:#133536;--muted:#466261;--line:#c7d9d3;--soft:#edf4f0;--green:#006956;--accent:#a44312;--focus:#7038b2}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+body>div:first-child:has(>a[href*="/commit/"]){background:var(--soft)!important;color:var(--muted)!important;text-align:center}
+body>div:first-child a{color:var(--green)!important}
+main{max-width:1120px;margin:auto;padding:0 clamp(18px,4vw,52px) 32px}
+nav{display:flex;flex-wrap:wrap;gap:.5rem 1.3rem;border-bottom:1px solid var(--line);padding:16px 0;font-size:.94rem}
+a,summary{color:var(--green);text-underline-offset:.18em}
+nav a:first-child{font-weight:700;text-decoration:none;margin-right:auto}
+h1{font:normal clamp(2.05rem,4.6vw,3.5rem)/1.06 Georgia,serif;letter-spacing:-.035em;margin:.6em 0 .3em;text-wrap:balance}
+h2{font-size:1.15rem;line-height:1.28;margin:0 0 .45rem}
+p,figure{margin:0}
+p{max-width:70ch;text-wrap:pretty}
+.intro{font-size:clamp(1.02rem,1.7vw,1.19rem);display:grid}
+.intro p{grid-area:1 / 1}
+#measure{visibility:hidden;pointer-events:none}
+fieldset{margin:1.45rem 0 1.7rem;border:0;padding:0;min-width:0}
+.periods{display:flex;gap:.42rem;max-width:32rem}
+input,.sr{position:absolute;clip-path:inset(100%);white-space:nowrap;overflow:hidden;width:1px;height:1px}
+label{display:flex;align-items:center;justify-content:center;min-height:44px;border:1px solid #8aa69e;border-radius:6px;flex:1;padding:.23rem .6rem;font-weight:540;cursor:pointer}
+label:first-of-type{flex:1.42}
+input:checked+label{color:white;background:var(--green);border-color:var(--green)}
+input:not(:checked)+label:hover{background:var(--soft)}
+:is(a,summary):focus-visible,input:focus-visible+label{outline:3px solid var(--focus);outline-offset:3px}
+.layout{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(300px,1fr);gap:clamp(20px,4vw,48px);align-items:start}
+figure,aside{min-width:0}
+figure p,figcaption,.source,footer{color:var(--muted);font-size:.94rem}
+#chart{display:block;width:100%;height:clamp(254px,32vh,312px);overflow:visible;margin-top:.35rem}
+#chart text{fill:var(--muted);font:13px system-ui,sans-serif}
+#chart .marked{font-weight:680;font-size:15px;fill:var(--accent)}
+#chart .axis{font-weight:560;fill:var(--ink)}
+aside{border-top:2px solid var(--green);padding:.95rem 0 0}
+aside p{font-size:.98rem}
+.key{color:var(--accent);font-weight:650}
+table{width:100%;border-collapse:collapse;font-size:.94rem;margin:.75rem 0 1rem}
+td,th{padding:.6rem .18rem;text-align:right;border-bottom:1px solid var(--line);vertical-align:bottom}
+td:first-child,th:first-child{text-align:left;padding-left:0}
+td:last-child,th:last-child{padding-right:0}
+thead th{font-size:.86rem;color:var(--muted);line-height:1.26}
+tbody th{font-weight:560}
+details{border-top:1px solid var(--line);margin-top:1.6rem}
+summary{padding:.84rem 0;cursor:pointer;font-weight:600;width:fit-content}
+details table{max-width:30rem;margin-bottom:1.5rem}
+details caption{text-align:left;color:var(--muted)}
+.source{padding-top:1rem;border-top:1px solid var(--line);max-width:90ch}
+footer{margin-top:.65rem;display:flex;flex-wrap:wrap;gap:.45rem 1.1rem}
+@media(max-width:810px){
+ .layout{grid-template-columns:1fr;gap:1.28rem}
+ main{max-width:680px}
+ aside{border-top:1px solid var(--line);padding-top:1.15rem}
+ fieldset{margin:1.15rem 0 1.4rem}
+ #chart{height:248px}
+ .periods{max-width:none}
+ details{margin-top:1rem}
+}
+@media(max-width:515px){
+ nav{padding:12px 0;gap:.72rem;font-size:.87rem}
+ .periods{gap:4px}
+ label{padding:.14rem;font-size:.91rem;min-width:44px}
+ h1{font-size:2.04rem;line-height:1.08}
+ #chart{height:228px}
+ figure p,figcaption{font-size:.89rem}
+ #chart text{font-size:12px}
+ #chart .marked{font-size:14px}
+}
+@media(max-width:354px){
+ main{padding-inline:14px}
+ h1{font-size:1.85rem}
+ label{font-size:.84rem}
+ label:first-of-type{flex:1.65}
+ nav{font-size:.8rem}
+ table{font-size:.85rem}
+ thead th{font-size:.79rem}
+}
+@media print{
+ nav,details,footer,fieldset{display:none}
+ main{max-width:none}
+ .layout{display:block}
+ aside,.source{margin-top:1.2rem}
+ #chart{height:228px}
+}
+</style>
+</head>
+<body>
+<main>
+<nav aria-label="Documentation">
+  <a href="https://mateobodon.github.io/quant-pricer-cpp/">Quant Pricer</a>
+  <a href="https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Coverage.html">Method</a>
+  <a href="https://github.com/MateoBodon/MateoBodon/tree/5b63f1cbd3ff3f01085e2fe29b451eed9f4ead51/guides/euro">Euro study</a>
+</nav>
+<h1>Euro losses and the 99% forecast</h1>
+<div class="intro"><p id="lead" aria-live="polite" aria-atomic="true">In 2022–25, the euro’s loss against the dollar exceeded the 99% threshold on 29 of 1,023 days. The model implied an average of 10.2 breaches.</p><p id="measure" aria-hidden="true"></p></div>
+<p id="fallback">The <a href="https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/Coverage.md">results and calculation</a> are available without the interactive chart.</p>
+<section id="study" hidden aria-label="Frequency of losses above the threshold">
+  <fieldset>
+    <legend class="sr">Forecast period</legend>
+    <div class="periods">
+      <input id="period-all" name="period" type="radio" checked><label for="period-all">2022–25</label>
+      <input id="y22" name="period" type="radio"><label for="y22">2022</label>
+      <input id="y23" name="period" type="radio"><label for="y23">2023</label>
+      <input id="y24" name="period" type="radio"><label for="y24">2024</label>
+      <input id="y25" name="period" type="radio"><label for="y25">2025</label>
+    </div>
+  </fieldset>
+  <div class="layout">
+    <figure>
+      <h2 id="plot-title">Chance of each breach count</h2>
+      <p id="law">The bars show what to expect if breaches occur independently with a 1% chance each day.</p>
+      <svg id="chart" role="img" aria-labelledby="plot-title" aria-describedby="law alternative"></svg>
+      <span class="sr" id="alternative"></span>
+      <figcaption id="caption"></figcaption>
+    </figure>
+    <aside aria-labelledby="ruleTitle">
+      <h2 id="ruleTitle">The 5% frequency test</h2>
+      <p id="decision"></p>
+      <table aria-label="How often a correct model would fail each test">
+        <thead><tr><th scope="col">Test</th><th scope="col">Flagged counts</th><th scope="col">False alarms</th></tr></thead>
+        <tbody id="rules"></tbody>
+      </table>
+      <p id="why"></p>
+    </aside>
+  </div>
+  <details>
+    <summary>Probabilities by breach count</summary>
+    <table>
+      <caption id="prob-title"></caption>
+      <thead><tr><th scope="col">Breaches</th><th scope="col">Probability</th><th scope="col">Would reject</th></tr></thead>
+      <tbody id="values"></tbody>
+    </table>
+  </details>
+</section>
+<p class="source">The <a target="_top" href="https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html">European Central Bank</a> publishes reference rates in dollars per euro. The study takes the percentage fall between successive rates as the loss. A breach is a loss above the 99th percentile of a normal distribution fitted to the previous 250 losses.</p>
+<footer>
+  <a href="https://github.com/MateoBodon/quant-pricer-cpp/blob/main/scripts/coverage_exact.py">Calculate the probabilities</a>
+  <a href="https://github.com/MateoBodon/MateoBodon/blob/5b63f1cbd3ff3f01085e2fe29b451eed9f4ead51/guides/euro/losses.html">Download the study with daily forecasts</a>
+</footer>
+</main>
+<script>
+"use strict";
+// The daily export in the euro study supplies n and k. The inclusive 5%
+// frequency test in scripts/coverage_exact.py accepts low through high.
+// The chi-square rule additionally rejects zero in the four single years.
+const samples = [
+  {period:"all",  n:1023, k:29, low:5, high:17},
+  {period:"2022", n:257,  k:14, low:0, high:6},
+  {period:"2023", n:255,  k:1,  low:0, high:6},
+  {period:"2024", n:256,  k:9,  low:0, high:6},
+  {period:"2025", n:255,  k:5,  low:0, high:6}
+];
+const get = id => document.getElementById(id);
+const buttons = Array.from(document.querySelectorAll('input[name="period"]'));
+const pct = p => (p * 100).toFixed(2) + "%";
+const commas = n => n.toLocaleString("en-US");
+const label = (k, max) => k === max ? k+"+" : String(k);
+function distribution(n, max){
+  // The last bin collects the entire upper tail, including its first count.
+  const mass = Array(max + 1).fill(0);
+  let p = .99 ** n;
+  for(let k = 0; k <= n; k++){
+    mass[Math.min(k, max)] += p;
+    p *= (n - k) / (99 * (k + 1));
+  }
+  return mass;
+}
+function tableRow(table, fields, selected=false){
+  const row = table.insertRow();
+  fields.forEach((value, i) => {
+    const cell = document.createElement(i===0?"th":"td");
+    if(!i)cell.scope="row";
+    cell.textContent=value;
+    row.appendChild(cell);
+  });
+  if(selected)row.className="key";
+}
+let current;
+function draw(){
+  const chart=get("chart");
+  const {mass, sample:{k,period}}=current;
+  const width=chart.clientWidth, height=chart.clientHeight;
+  if(!width || !height)return;
+  const pooled=period==="all";
+  const left=40, top=38, right=width-18, bottom=height-47;
+  const step=(right-left)/mass.length;
+  const ceiling=pooled ? .15 : .30;
+  const x=i=>left+step*(i+.5);
+  const y=p=>bottom-(bottom-top)*p/ceiling;
+  chart.setAttribute("viewBox","0 0 "+width+" "+height);
+  chart.replaceChildren();
+  function add(tag, attrs, text){
+    const item=document.createElementNS("http://www.w3.org/2000/svg",tag);
+    for(const [key,v] of Object.entries(attrs))item.setAttribute(key,String(v));
+    if(text!==undefined)item.textContent=text;
+    chart.appendChild(item);
+  }
+  for(let j=0;j<=3;j++){
+    const yy=y(ceiling*j/3);
+    add("line",{x1:left,x2:right,y1:yy,y2:yy,stroke:j?"#c7d9d3":"#738e87"});
+    add("text",{x:left-6,y:yy+4,"text-anchor":"end"},(pooled?5:10)*j+"%");
+  }
+  const bar=Math.min(step*.82,34);
+  mass.forEach((p,i)=>{
+    add("rect",{x:x(i)-bar/2,y:y(p),width:bar,height:bottom-y(p),fill:"var(--green)"});
+    if(i % (pooled?5:3)===0){
+      add("text",{x:x(i),y:bottom+19,"text-anchor":"middle"},label(i,mass.length-1));
+    }
+  });
+  add("text",{x:(right+left)/2,y:height-3,"text-anchor":"middle",class:"axis"},"Number of breaches");
+  const mark=x(k);
+  add("line",{x1:mark,x2:mark,y1:25,y2:y(mass[k]),stroke:"var(--accent)","stroke-dasharray":"3 3","stroke-width":2});
+  add("circle",{cx:mark,cy:y(mass[k]),r:5,fill:"var(--accent)",stroke:"var(--paper)","stroke-width":1.5});
+  const anchor=mark>right-65?"end":mark<left+65?"start":"middle";
+  add("text",{x:mark,y:17,"text-anchor":anchor,class:"marked"},k+" observed");
+}
+function render(index){
+  const sample=samples[index];
+  const {period,n,k,low,high}=sample;
+  const pooled=period==="all", dates=pooled?"2022–25":period;
+  const max=pooled?30:15;
+  const mass=distribution(n,max);
+  current={mass,sample};
+  buttons[index].checked=true;
+  const expected=(n/100).toFixed(pooled ? 1 : 2);
+  get("lead").textContent="In "+dates+", the euro’s loss against the dollar exceeded the 99% threshold on "+k+" of "+commas(n)+" days. The model implied an average of "+expected+" breaches.";
+  get("alternative").textContent="The most probable count is "+Math.floor((n+1)/100)+". The observed count was "+k+". The table below gives every bar.";
+  get("caption").textContent=pooled
+    ?"Under this assumption, 29 or more breaches in 1,023 days occur about once in a million histories."
+    :{
+       "2022":"The first pair of breaches spanned a weekend, from Friday, June 10 to Monday, June 13. The second came on July 5 and 6.",
+       "2023":"At a 1% daily rate, the chance of exactly one breach in 255 days is "+pct(mass[1])+".",
+       "2024":"The biggest gap came on November 6. A loss of 1.85% exceeded a threshold of 0.82%.",
+       "2025":"All five breaches were separated by at least one reporting day."
+     }[period];
+  get("decision").textContent=(k>high?"The exact test and the chi-square approximation both flag this count as unusually high.":"Neither test flags this count.")+" The false alarm rate is how often a correct model would fail the test.";
+  const exact=mass.reduce((s,p,i)=>s+((i<low||i>high)?p:0),0);
+  const body=get("rules");
+  body.replaceChildren();
+  if(pooled){
+    tableRow(body,["Both","0–"+(low-1)+" or "+(high+1)+"+",pct(exact)]);
+    get("why").textContent="Fourteen breaches came in 2022. The next year had just one. With a single year of forecasts, the two methods disagree about zero breaches.";
+  }else{
+    tableRow(body,["Chi-square","0 or "+(high+1)+"+",pct(exact+mass[0])]);
+    tableRow(body,["Exact",(high+1)+"+",pct(exact)]);
+    get("why").textContent="The chi-square test flags a year with no breaches. That outcome alone has a "+pct(mass[0])+" chance under the model, already above 5%.";
+  }
+  const rows=get("values");
+  rows.replaceChildren();
+  get("prob-title").textContent="Independent 1% breaches over "+commas(n)+" days";
+  mass.forEach((p,i)=>{
+    const value = p < .0001 ? (p*100).toPrecision(3)+"%" : pct(p);
+    const decision = i<low||i>high?"Both tests":i===0?"Chi-square":"Neither";
+    tableRow(rows,[label(i,max)+(i===k?" observed":""),value,decision],i===k);
+  });
+  draw();
+}
+function show(){
+  const chosen=samples.findIndex(s=>s.period===location.hash.slice(1));
+  render(Math.max(chosen,0));
+}
+try{
+  get("measure").textContent=get("lead").textContent;
+  get("study").hidden=false;
+  show();
+  buttons.forEach((b,i)=>b.addEventListener("change",()=>{
+    if(b.checked){
+      render(i);
+      location.hash=samples[i].period;
+    }
+  }));
+  window.addEventListener("hashchange",show);
+  window.addEventListener("resize",draw);
+  window.addEventListener("beforeprint",draw);
+  get("fallback").hidden=true;
+}catch(error){
+  get("study").hidden=true;
+}
+</script>
+</body>
+</html>

@@ -41,16 +41,20 @@ dates to the same path can only raise the maximum or lower the
 minimum. Pricing a continuously observed lookback requires a separate
 treatment of the intervals between dates.
 
-<a name="43-risk-analytics-demo"></a>
+<a name="43-risk-analytics-demo"></a><a name="exception-statistics"></a>
 
-## Exception statistics
+## Short histories of loss forecasts
 
-The [coverage tests](tests/test_risk.cpp) check the likelihoods against
-hand-counted breaches and transitions. With few breaches, the
-chi-square approximation can still be poor. For short histories,
-enumerate possible sequences under independent forecasts with the
-target breach rate. Compare the exact rejection probability with the
-nominal test size.
+The [exact calculation](docs/Coverage.md) now counts the possible
+breach sequences for up to 2,048 forecasts. At 99% confidence over
+250 independent dates, the chi-square rule rejects a correct model
+9.48% of the time at a nominal 5% level. The exact rule rejects
+1.37%. Both use the same likelihood ratio.
+
+The calculation assumes a fixed breach probability. To study a
+model that estimates its threshold from a rolling window, specify
+the return process and repeat the estimation at every step.
+The distribution of the breach count can then change.
 
 ## Workload comparisons
 

@@ -1,0 +1,33 @@
+{
+  "run_name": "20261230_205100_ticket-112_exact-coverage",
+  "ticket_id": "ticket-112",
+  "recorded_at_utc": "2026-12-30T21:29:28+00:00",
+  "git_sha_before": "af846c5c7c7df1395c8da0de9055941791851171",
+  "git_sha_after": null,
+  "branch_name": "codex/ticket-112-exact-coverage",
+  "author": "OpenAI Codex",
+  "status": "Exact tails, daily reports and the C++ comparison agreed. The local FAST run had no failures and one OpenMP skip.",
+  "release_artifacts_changed": false,
+  "sha256": {
+    "CHANGELOG.md": "d0db7541ed5c21cc3bfee5ba43d2933f690b132b52c5803ef8cad3cbc13d52aa",
+    "CMakeLists.txt": "2e04c859cac94eb3dcfcca41bf00f6803b1886d5bb04c4303ea26dbcffd6a801",
+    "Doxyfile": "bed786f8d49a4e476ad9f85b6c5a01e0e5b6a5e31eabfaafd4eefee055817d46",
+    "PROGRESS.md": "4a45c88c33d4ece8f9d541c9761b84ceeed7a62fbdb68546686655da74848d1e",
+    "README.md": "2d706b3612e0c3b02b0e49602b69c2e85e3d2e027040f9703c7f486ddcd79634",
+    "ROADMAP (1).md": "f0efaad3c6ec0dba6d484f1ed818a8c297b8a4e64947d817af0dfde3b37b210c",
+    "docs/Coverage.md": "6a215865af754248e30159b05c947ad5c64f529354f7c4448738ef4e18e0fd09",
+    "docs/Design.md": "4b41e5057c304d66f4ed1a59b2d7fa05417342f7b8c982b9967223c038bd4b51",
+    "docs/agent_runs/20261230_205100_ticket-112_exact-coverage/COMMANDS.md": "7315e4cfde391d041eccf0d552425540c576c60b74314a72cb373ce8a6cf2e79",
+    "docs/agent_runs/20261230_205100_ticket-112_exact-coverage/PROMPT.md": "819fdeff245c6dabf8435b6cde5fec3878b75a9ec46da61d6bccc7e4acf90ed9",
+    "docs/agent_runs/20261230_205100_ticket-112_exact-coverage/RESULTS.md": "0d7e88240ba41fd1da4f00f6aa617149c1e99ada722555924c892256781a622a",
+    "docs/agent_runs/20261230_205100_ticket-112_exact-coverage/SOURCES.md": "342fddd91ed5d207c5e0b49ecc6b29d1ce5f560fc3f6dc08ee51f713673b144d",
+    "docs/agent_runs/20261230_205100_ticket-112_exact-coverage/TESTS.md": "6f55597d0e91f3eea9ef17dcca690085612925488e05d2195cff6589cc431786",
+    "docs/api/index.md": "5e735fa1478072765e3f410d200eb6b93f0b6f700d50ea29f39c355927660bf0",
+    "docs/images/euro-coverage.html": "d79f29ccdb19f1a4ca37b3bcad184274de8775a987bc4169e85b378401f2d6ca",
+    "docs/tickets/ticket-112_exact-coverage.md": "9febd9b1ddaad218df9c65c13b566e8108b62ec4f14c5ae040e57b64a0a359fd",
+    "project_state/CURRENT_RESULTS.md": "a1736e77b858735210711c6ed56a318bb1c8fe5daa84da32a8b785228cc5e318",
+    "project_state/KNOWN_ISSUES.md": "e9d0348b3415acd734e2dfe3e75a18179ffb567d999bcf095fcf0c9bcbf1f3f6",
+    "scripts/coverage_exact.py": "f5594585dda4d16562df0243b373955c0f0af4c2be700170c127c9034aa5c985",
+    "tests/test_coverage_exact_fast.py": "21830b6e831f12e2fd86293daf3b02bb374a939a680aab266ff894d66a5d54e1"
+  }
+}

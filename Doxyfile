@@ -12,6 +12,7 @@ INPUT                  = include/quant include/quant/qmc README.md docs/api/inde
                          docs/product/AMERICAN_EXERCISE.md \
                          docs/product/BARRIER_PUT.md \
                          docs/Asian.md \
+                         docs/Coverage.md \
                          docs/Results.md docs/Validation.md
 IMAGE_PATH             = docs/images
 FILE_PATTERNS          = *.hpp *.md

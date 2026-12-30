@@ -87,6 +87,15 @@ when calculating volatility risk. For a contract the holder can exercise
 early, the [American option guide](../product/AMERICAN_EXERCISE.md)
 compares a tree, a fitted exercise rule and a finite-difference grid.
 
+## Test a loss forecast
+
+A 99% loss forecast should be exceeded about once in 100 days.
+The euro’s loss against the dollar exceeded that threshold on
+14 of 257 days in 2022 and just one of 255 days in 2023.
+[Compare the years](https://mateobodon.github.io/quant-pricer-cpp/docs/images/euro-coverage.html)
+or [test the breach count](../Coverage.md) against its exact
+distribution.
+
 ## Check a numerical result
 
 A small sampling error can hide a biased estimate. For a knock-out call,
