@@ -2,6 +2,12 @@
 
 ## 2026-12-30
 
+[Ticket 108](docs/tickets/ticket-108_heston-series.md) addresses
+a mismatch in the [Heston reports](data/README.md#fit-several-dates).
+The commands now use a common set of starting points and keep
+the input files, fitted parameters and dates in the same order.
+A failed fit leaves the previous report available.
+
 [Ticket 107](docs/tickets/ticket-107_implied-volatility.md) follows
 a price from the command line back to implied volatility.
 The [rounding example](docs/product/IMPLIED_VOLATILITY.md) compares

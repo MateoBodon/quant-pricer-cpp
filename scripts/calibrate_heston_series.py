@@ -9,9 +9,9 @@ For example, with a local directory named surfaces,
     python scripts/calibrate_heston_series.py --input-dir surfaces --pattern '*.csv' \
         --artifacts-dir results --output results/series.csv --skip-manifest
 
-Use a fresh output directory. A later fit can fail after earlier dates
-have written their individual results. Check for a successful exit before
-using the combined series.
+Dates are fitted in chronological order with the same starting points.
+A failed fit or render leaves an existing report in place. Use a separate
+directory for each comparison and wait for the command to finish.
 """
 from __future__ import annotations
 
@@ -20,21 +20,25 @@ import glob
 import json
 import shlex
 import sys
+from dataclasses import asdict
+from datetime import date
 from pathlib import Path
-from typing import Iterable, List
+from typing import Callable, Iterable
 
 import pandas as pd
 from calibrate_heston import (
-    CalibrationConfig,
+    add_fit_options,
     calibrate_surface,
+    fit_options,
     save_calibration_outputs,
     trade_date,
 )
-from manifest_utils import ARTIFACTS_ROOT, describe_inputs, update_run
+from heston_files import dated_files, stage_report
+from manifest_utils import ARTIFACTS_ROOT, MANIFEST_PATH, update_run
 
 
-def resolve_inputs(inputs: Iterable[str], pattern: str, input_dir: str) -> List[Path]:
-    paths: List[Path] = []
+def _by_date(inputs: Iterable[str], pattern: str, input_dir: str) -> dict[date, Path]:
+    paths: list[Path] = []
     for item in inputs:
         paths.append(Path(item))
     if not paths:
@@ -54,13 +58,15 @@ def resolve_inputs(inputs: Iterable[str], pattern: str, input_dir: str) -> List[
         if date in seen:
             raise ValueError(f"Duplicate trade date {date} in {seen[date]} and {path}")
         seen[date] = path
-    return paths
+    return dict(sorted(seen.items()))
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(
-        description="Fit Heston to one option surface per date."
-    )
+def resolve_inputs(inputs: Iterable[str], pattern: str, input_dir: str) -> list[Path]:
+    """List the unique input surfaces from earliest to latest."""
+    return list(_by_date(inputs, pattern, input_dir).values())
+
+
+def add_series_options(ap: argparse.ArgumentParser) -> None:
     ap.add_argument(
         "--inputs",
         nargs="*",
@@ -77,85 +83,66 @@ def main() -> None:
         default="data/normalized",
         help="Directory to search when using --pattern",
     )
-    ap.add_argument(
-        "--output",
-        default=str(ARTIFACTS_ROOT / "heston" / "series_params.csv"),
-        help="CSV collecting calibration parameters",
-    )
-    ap.add_argument(
-        "--artifacts-dir",
-        default=str(ARTIFACTS_ROOT / "heston"),
-        help="Directory for per-date artifacts",
-    )
-    ap.add_argument("--metric", choices=["price", "vol"], default="price")
-    ap.add_argument(
-        "--fast",
-        action="store_true",
-        help="Keep up to three strikes at each end of every expiry, including both sides. Skip full-fit accuracy checks.",
-    )
-    ap.add_argument("--seed", type=int, default=11)
-    ap.add_argument("--retries", type=int, default=4)
-    ap.add_argument("--max-evals", type=int, default=200)
-    ap.add_argument(
-        "--weight",
-        choices=["iv", "vega", "bidask"],
-        default="iv",
-        help="Volatility fits require iv weights.",
-    )
-    ap.add_argument("--feller-warn", action="store_true")
-    ap.add_argument(
-        "--param-transform",
-        choices=["none", "exp", "sigmoid"],
-        default="none",
-    )
-    ap.add_argument(
-        "--skip-manifest", action="store_true", help="Suppress manifest updates"
-    )
-    args = ap.parse_args()
+    add_fit_options(ap)
 
-    inputs = resolve_inputs(args.inputs, args.pattern, args.input_dir)
-    output_dir = Path(args.artifacts_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
 
-    rows = []
-    diagonals = []
-    for idx, path in enumerate(inputs):
-        print(f"[{idx+1}/{len(inputs)}] Calibrating {path}")
-        df = pd.read_csv(path)
-        config = CalibrationConfig(
-            fast=args.fast,
-            metric=args.metric,
-            seed=args.seed + idx,
-            retries=args.retries,
-            max_evals=args.max_evals,
-            weight_mode=args.weight,
-            feller_warn=args.feller_warn,
-            param_transform=args.param_transform,
-        )
-        metrics, surface, diagnostics = calibrate_surface(df, config)
-        for warning in diagnostics["warnings"]:
-            print(warning)
-        metrics["diagnostics"] = diagnostics
-        metrics["input"] = str(path)
-        outputs = save_calibration_outputs(surface, metrics, output_dir, args.fast)
-        params = metrics["params"]
-        diag_entries = {
-            "date": surface["date"].iloc[0].isoformat(),
-            **diagnostics,
-        }
-        diagonals.append(diag_entries)
-        row_diag = json.dumps(diagnostics)
-        rows.append(
-            {
-                "date": surface["date"].iloc[0].isoformat(),
+def fit_series(
+    args: argparse.Namespace,
+    *,
+    plot: Callable[[pd.DataFrame, Path], None] | None = None,
+) -> None:
+    """Use one fitting path for both commands, including the restart sequence."""
+    ordered = _by_date(args.inputs, args.pattern, args.input_dir)
+    inputs = list(ordered.values())
+    config = fit_options(args)
+    if plot is None:
+        output = Path(args.output)
+        directory = Path(args.artifacts_dir)
+        figure = None
+    else:
+        output = Path(args.output_csv)
+        directory = output.parent / "series_runs"
+        figure = Path(args.output_png)
+        if figure.suffix.lower() != ".png":
+            raise ValueError("Choose a figure name ending in .png")
+
+    targets = [f for day in ordered for f in dated_files(directory, day)]
+    targets.append(output)
+    if figure is not None:
+        targets.append(figure)
+    with stage_report(inputs, targets, write_manifest=not args.skip_manifest) as (
+        staged,
+        sources,
+    ):
+        rows = []
+        diagnostics = []
+        for index, (day, path) in enumerate(ordered.items(), 1):
+            print(f"[{index}/{len(ordered)}] Calibrating {path}")
+            df = pd.read_csv(path)
+            if trade_date(df["date"]) != day:
+                raise ValueError(f"Input date changed before calibration: {path}")
+            # calibrate_surface starts a fresh generator from config.seed.
+            # A date's fit must not depend on which other files were supplied.
+            metrics, surface, diag = calibrate_surface(df, config)
+            for warning in diag["warnings"]:
+                print(warning)
+            metrics.update(diagnostics=diag, input=str(path), settings=asdict(config))
+            files = save_calibration_outputs(
+                surface, metrics, directory, config.fast, staged=staged
+            )
+            diagnostics.append({"date": day.isoformat(), **diag})
+            params = metrics["params"]
+            # Keep the established parameter spelling for each command.
+            row = {
+                "date": day.isoformat(),
                 "input_csv": str(path),
-                "fast_mode": bool(args.fast),
-                "metric": args.metric,
+                "fast_mode": config.fast,
+                "metric": config.metric,
                 "weight_mode": config.weight_mode,
                 "param_transform": config.param_transform,
                 "kappa": params["kappa"],
                 "theta": params["theta"],
-                "sigma": params["sigma"],
+                "sigma_v" if plot is not None else "sigma": params["sigma"],
                 "rho": params["rho"],
                 "v0": params["v0"],
                 "rmse_price": metrics["rmse_price"],
@@ -164,42 +151,69 @@ def main() -> None:
                 "rmspe_vol_pct": metrics["rmspe_vol_pct"],
                 "feller": metrics["feller"],
                 "n_obs": metrics["n_obs"],
+                "n_strikes": metrics["n_strikes"],
+                "n_maturities": metrics["n_maturities"],
                 "cost": metrics["cost"],
                 "nit": metrics["nit"],
-                "params_json": str(outputs["params_path"]),
-                "figure_png": str(outputs["figure_path"]),
-                "table_csv": str(outputs["table_path"]),
-                "diagnostics": row_diag,
+                "params_json": str(files["params_path"]),
+                "figure_png": str(files["figure_path"]),
+                "table_csv": str(files["table_path"]),
+                "diagnostics": diag if plot is not None else json.dumps(diag),
+                "seed": config.seed,
+                "retries": config.retries,
+                "max_evals": config.max_evals,
             }
-        )
+            rows.append(row)
 
-    df = pd.DataFrame(rows).sort_values("date")
-    out_path = Path(args.output)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(out_path, index=False)
-    print(f"Wrote series parameters -> {out_path}")
+        frame = pd.DataFrame(rows)
+        if plot is not None and figure is not None:
+            plot(frame, staged[figure])
+            frame["diagnostics"] = frame["diagnostics"].map(json.dumps)
+        frame.to_csv(staged[output], index=False)
 
-    command = shlex.join([sys.executable] + sys.argv)
-    manifest_entry = {
-        "command": command,
-        "fast": bool(args.fast),
-        "metric": args.metric,
-        "seed": args.seed,
-        "retries": args.retries,
-        "max_evals": args.max_evals,
-        "weight_mode": args.weight,
-        "param_transform": args.param_transform,
-        "inputs": [str(p) for p in inputs],
-        "input_descriptors": describe_inputs(inputs),
-        "artifacts_dir": str(output_dir),
-        "series_csv": str(out_path),
-        "num_dates": int(len(rows)),
-        "dates": df["date"].tolist(),
-        "entries": rows,
-        "diagnostics": diagonals,
-    }
-    if not args.skip_manifest:
-        update_run("heston_series", manifest_entry)
+        if not args.skip_manifest:
+            entry = {
+                "command": shlex.join([sys.executable] + sys.argv),
+                **asdict(config),
+                "inputs": [str(p) for p in inputs],
+                "input_descriptors": sources,
+                "num_dates": len(rows),
+                "dates": frame["date"].tolist(),
+            }
+            if figure is None:
+                key = "heston_series"
+                entry.update(
+                    artifacts_dir=str(directory),
+                    series_csv=str(output),
+                    entries=rows,
+                    diagnostics=diagnostics,
+                )
+            else:
+                key = "heston_params_series"
+                entry.update(output_csv=str(output), output_png=str(figure), rows=rows)
+            update_run(key, entry, staged_path=staged[MANIFEST_PATH])
+
+    print(f"Wrote series parameters -> {output}")
+    if figure is not None:
+        print(f"Wrote parameter series PNG -> {figure}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(
+        description="Fit Heston to one option surface per date."
+    )
+    add_series_options(ap)
+    ap.add_argument(
+        "--output",
+        default=str(ARTIFACTS_ROOT / "heston" / "series_params.csv"),
+        help="CSV collecting calibration parameters",
+    )
+    ap.add_argument(
+        "--artifacts-dir",
+        default=str(ARTIFACTS_ROOT / "heston" / "table_runs"),
+        help="Directory for per-date artifacts",
+    )
+    fit_series(ap.parse_args())
 
 
 if __name__ == "__main__":

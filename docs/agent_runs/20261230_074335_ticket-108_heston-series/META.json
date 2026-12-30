@@ -1,0 +1,31 @@
+{
+  "run_name": "20261230_074335_ticket-108_heston-series",
+  "ticket_id": "ticket-108",
+  "recorded_at_utc": "2026-12-30T08:28:47+00:00",
+  "git_sha_before": "a90e0a8e59298ca807ebb8ba76256cae137dda3c",
+  "git_sha_after": null,
+  "branch_name": "codex/ticket-108-heston-series",
+  "author": "OpenAI Codex",
+  "status": "Local calibration, file recovery and chart checks passed",
+  "release_artifacts_changed": false,
+  "sha256": {
+    "CHANGELOG.md": "ce58fc726f83234089230ba718ce77c86c4162238959c7c387accb9cc499c96c",
+    "PROGRESS.md": "678f2759a7867e7a5fc075be007e73653352031e04364a0727aa15c254ce6470",
+    "README.md": "f88f58cca919a1fd403a379353a0cf26b75d29b44348d9af0f595dc117a42a6e",
+    "data/README.md": "97e2c98c48cf2e101d0baea5b7b4b3e7be7fe3666537f0f29a15927da255bbce",
+    "docs/RUNBOOK.md": "e45f70534e8170fec00c8792bf3e238d5f9bea55ee09a346406a4db070b66ba5",
+    "docs/agent_runs/20261230_074335_ticket-108_heston-series/COMMANDS.md": "87839f3f962e75cffe699d0b530cc8ac758f9d60c3072abf78bed3ba320d7b20",
+    "docs/agent_runs/20261230_074335_ticket-108_heston-series/PROMPT.md": "29419b865fc68503081d0b06a41afb96764263907d59c59d7528290de92a11ff",
+    "docs/agent_runs/20261230_074335_ticket-108_heston-series/RESULTS.md": "9b06830ce11ee13e75e71dd9c261e439d3c2d04cf6676680fe5ed0f18a96a05f",
+    "docs/agent_runs/20261230_074335_ticket-108_heston-series/TESTS.md": "b5717bfaac4be94c5f420affa7cd63220b1772c84d2f085e20b4636646efd21a",
+    "docs/tickets/ticket-108_heston-series.md": "074ee348c7ffc2521a40305333604eb7cbbab1490b84902e010b6c54a79d9995",
+    "project_state/CURRENT_RESULTS.md": "407c586bfe925d6be12f5711cac0ed992d2d68f16886a30ca5105b9bfa91ac3a",
+    "project_state/KNOWN_ISSUES.md": "992a9be0989b969f1b0fe4fa769e5de8ee0d2632cb23b3b16216a8786098fab3",
+    "scripts/calibrate_heston.py": "c714c86db125663e6f96338607528ad87aad75379eeec6c9d560d251d269f802",
+    "scripts/calibrate_heston_series.py": "946abc4681a954a3c4bad4e219f5dfa0ec71d063a6712ed61133c301058cb4e1",
+    "scripts/heston_files.py": "42ebbd07981b874e2cd82403a04f21fd8060aa0cd2ff139ff555cd8a3a953a10",
+    "scripts/heston_series_plot.py": "d4c6d9dbb1fb3f12690285d0d7678af62cbab9ab2183c2401d0ae01fc4bd0ed6",
+    "scripts/manifest_utils.py": "347d1410fcaf8d2c2bb2d821fe61efc04ed0657e372bfed1b1c497957eb1f3f6",
+    "tests/test_heston_series_fast.py": "82b54ba88a8a5a6cb7bdf0139a859d2b2c8a25e90d7e6f52ea1c96c01f171e26"
+  }
+}
