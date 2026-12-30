@@ -122,6 +122,25 @@ The [build guide](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/
 covers linking from CMake, running the full suite and diagnosing a stale
 installation.
 
+## A 99% loss forecast for the euro
+
+On **29 of 1,023 reporting days** in 2022–25, the euro’s loss
+against the dollar exceeded the model’s threshold. A 99% forecast
+would average about ten breaches. Fourteen came in 2022 alone.
+
+[Compare the years](https://mateobodon.github.io/quant-pricer-cpp/docs/images/euro-coverage.html)
+or [repeat the test](docs/Coverage.md) with the daily forecasts.
+To see how often the test itself raises a false alarm, run this
+command with Python 3.12. It needs no packages or market data.
+
+```sh
+python3 scripts/coverage_exact.py --alpha 0.99 --trials 250
+```
+
+With 250 independent forecasts, the usual 5% test rejects a
+correct model **9.48%** of the time. It flags a year without a
+single breach, an outcome with an 8.11% chance under the model.
+
 ## Implied volatility from a rounded price
 
 A seven-day European call with spot 100, strike 90 and no interest
@@ -222,7 +241,8 @@ for open questions.
 [Citation](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/CITATION.cff) ·
 [Contributing](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/CONTRIBUTING.md)
 
-Codex prepared the guides and the independent Asian price check.
+Codex prepared the guides, the independent Asian price check
+and the exact coverage tests, including the euro analysis.
 It also implemented and tested the corrections to sensitivities,
 barrier pricing, exercise decisions, Heston pricing and calibration,
 implied volatility, Monte Carlo estimates and risk statistics.

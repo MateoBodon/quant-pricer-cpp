@@ -196,6 +196,12 @@ add_custom_target(bench
   COMMENT "Run benchmark suite (label=BENCH)")
 
 add_test(
+  NAME coverage_exact_fast
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_coverage_exact_fast.py
+)
+set_tests_properties(coverage_exact_fast PROPERTIES LABELS "FAST")
+
+add_test(
   NAME heston_calibration_fast
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_heston_fast.py
 )

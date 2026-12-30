@@ -11,6 +11,13 @@
 
 ## Unreleased
 
+- [Check a loss forecast](docs/Coverage.md) against the exact
+  distribution of the breach count, the transition statistic and
+  their combined test. The optional `scripts/coverage_exact.py`
+  reads the daily report or calculates the false alarm rate for
+  a given number of forecasts. The C++ tests still report the
+  chi-square approximation.
+
 - The [Asian price check](docs/Asian.md) computes
   bounds for two averaging schedules. Run `asian_samples` to see
   individual C++ estimates. The Python sampling chart now shows

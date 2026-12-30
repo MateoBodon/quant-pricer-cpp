@@ -17,6 +17,13 @@ commands:
 
 ## Unreleased regression checks
 
+The [euro loss study](../docs/Coverage.md) uses 1,023 forecasts from
+2022 through 2025. With independent breaches at 1%, the probability
+of 29 or more is about one in a million. With the count fixed at
+29, the two observed adjacent pairs give a two-sided independence
+p-value of 0.629. The C++ statistics and historical metrics are
+unchanged.
+
 The [64-fixing Asian call](../docs/Asian.md) has a
 calculated price between 5.112449 and 5.112499. The first 16 shifted
 Sobol runs averaged 5.112217. The next 512 averaged 5.112464. The

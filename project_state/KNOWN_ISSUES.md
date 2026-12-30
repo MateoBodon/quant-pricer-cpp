@@ -149,6 +149,13 @@ crossing step can also differ from immediate payment.
 
 ## Remaining numerical limits
 
+- **Loss forecasts.** The C++ coverage tests report asymptotic
+  p-values. With 250 independent forecasts and a 1% breach rate,
+  the nominal 5% frequency test rejects 9.48% of the time.
+  The [exact check](../docs/Coverage.md) covers 2 to 2,048 scored
+  observations. Verify the confidence against the forecast settings.
+  The daily CSV has no confidence field.
+
 - **Sampling error.** A run in which no path exercises can report
   zero error even though the option has value. Check the exercise
   region and an independent price before relying on a narrow interval.

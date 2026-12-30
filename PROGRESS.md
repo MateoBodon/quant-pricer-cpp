@@ -2,6 +2,12 @@
 
 ## 2026-12-30
 
+[Ticket 112](docs/tickets/ticket-112_exact-coverage.md) compares
+the 5% frequency test with the probability that a correct model
+will fail it. The [euro study](docs/Coverage.md) separates a
+high breach count from the timing of those breaches. It also
+reports a follow-up prompted by the concentration in 2022.
+
 [Ticket 111](docs/tickets/ticket-111_asian-bounds.md) gives the
 12-date and 64-date Asian calls separate reference ranges. The
 [first 16 estimates](docs/Asian.md) prompted a check
