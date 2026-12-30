@@ -20,6 +20,9 @@ longer retain the premium.
 - Check the at-the-money identity, call–put symmetry, small premiums
   and extreme scales against independent prices. Preserve the stricter
   resolution rule for Heston prices.
+- Give the scalar, risk and scenario interfaces the same starting
+  premium. An expired option must have zero change in value under a
+  volatility shock, including for a fractional short position.
 - Show why the change from 14 to 15 days matters in the
   [rounded-price example](../product/IMPLIED_VOLATILITY.md).
   Recompute every plotted interval from the installed extension.

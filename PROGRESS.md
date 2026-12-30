@@ -7,7 +7,9 @@ a price from the command line back to implied volatility.
 The [rounding example](docs/product/IMPLIED_VOLATILITY.md) compares
 14 and 15 days to expiry. The [normal-tail calculation](docs/product/NORMAL_TAIL.md)
 bounds the approximation error in the two terms used for small
-premiums.
+premiums. Portfolio risk and scenario analysis now start with the
+same option price. A change in volatility leaves a contract that
+has already expired at its original payoff.
 
 The [January comparison](docs/ValidationHighlights.md) gives the
 pricing errors at each strike. The [report generator](scripts/generate_metrics_summary.py)

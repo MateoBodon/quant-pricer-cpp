@@ -15,6 +15,14 @@ python -IB tests/test_mills.py
 doxygen Doxyfile
 ```
 
+To isolate the pricing and portfolio checks after the first hosted
+failure, run this subset against the rebuilt extension.
+
+```sh
+ctest --test-dir build -L FAST --output-on-failure \
+    -R 'PortfolioRisk|[Pp]ortfolio|[Bb]lack[Ss]choles|[Mm]ills|python_heston_analytic_binding|cli_fast'
+```
+
 Pass the printed price directly to the next command.
 
 ```sh

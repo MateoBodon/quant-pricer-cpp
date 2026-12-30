@@ -15,12 +15,21 @@ independent high-precision calculation. Earlier solver attempts
 also lost an in-the-money spread when both discounted legs
 rounded to the same value.
 
-The local Release build on Apple silicon ran the FAST suite with
+The first Release build on Apple silicon ran the FAST suite with
 OpenMP disabled. Of 146 tests, 145 passed. The random-number test
 for thread invariance was skipped. The
 [exact coefficient check](../../../tests/test_mills.py) passed.
 An independent calculation of the residual gave the same two
 bounds.
+
+The [initial hosted run](https://github.com/MateoBodon/quant-pricer-cpp/actions/runs/52698737952)
+failed the same put comparison on Windows and in the Linux
+coverage and sanitizer jobs. The fix shares the scalar price
+function and keeps the original tolerance. The [new cases](../../../tests/test_portfolio.cpp)
+also require exact starting prices and zero change for an expired
+holding under a volatility shock. The local follow-up passed the
+focused pricing and portfolio checks, including the comparison
+with QuantLib.
 
 The [Python checks](../../../tests/test_python_heston_analytic_binding_fast.py)
 include the one-day put, a small positive implied volatility and

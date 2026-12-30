@@ -23,6 +23,12 @@ the 20% annual volatility used to price it. The old command
 printed 10, giving 0.0001% after inversion. Rounding to cents
 would still leave a range from zero to about 28.90%.
 
+[Position risk and scenario analysis](../tests/test_portfolio.cpp)
+now start from the same price as the single-option calculation.
+With one day left, both retain the put premium of about 3.84 × 10⁻²⁵
+at the inputs above. At expiry, a change in volatility alone leaves
+the value of a fractional holding unchanged.
+
 At seven days the [Heston calls](../docs/Results.md#heston-prices-across-strikes)
 now fall from 0.004485 at strike 106 to 0.000202 at 108. The earlier
 build gave 0.000774 and 0.002076. The [QuantLib comparison](../docs/Validation.md#heston-prices-and-simulation-error)
