@@ -11,10 +11,10 @@ breakdown by position so you can trace a loss to a particular contract.
 [Portfolio example](docs/product/DERIVATIVES_SYSTEM_HUB.md) ·
 [Guides and C++ reference](https://mateobodon.github.io/quant-pricer-cpp/)
 
-In the v0.4.0 benchmark, a single call from Python replaced a loop
-over 20,000 positions and 16 shocks. Both methods used the C++ pricing
-functions. The largest difference between their portfolio totals was
-4.4 × 10⁻¹¹ price units.
+The v0.4.0 benchmark repriced a generated book of 20,000 positions
+under 16 shocks. A single batch call replaced a Python loop over
+positions and shocks. Both methods used the C++ pricing functions.
+The largest difference between their portfolio totals was 4.4 × 10⁻¹¹ price units.
 
 ![Median time for all 16 shocks on an Apple M3 Pro. The native batch took 9.96 ms and the Python loop took 278.08 ms.](docs/images/portfolio-risk-v040.svg)
 
@@ -147,8 +147,10 @@ prices three contracts with one model.
 
 ## Numerical limits
 
-- The Heston quadratic-exponential simulation can set positive variance
-  draws to zero. Use the native analytic method for European prices.
+- The [Heston integration rule](https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Results.html#heston-strike-check)
+  can make a short-dated call more expensive when its strike rises.
+  Check these prices independently. The quadratic-exponential
+  simulation can set positive variance draws to zero.
   The [separate Python calibration script](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/data/README.md)
   can return a negative call price.
 - On earlier builds, set `control_variate` to false for barrier Monte

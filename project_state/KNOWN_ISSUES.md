@@ -121,8 +121,11 @@ crossing step can also differ from immediate payment.
 - **Open** — In the exponential branch of Heston QE, a sign error can
   collapse the positive part of the variance mixture to zero. See the
   [one-step calculation](../docs/agent_runs/20261228_004910_ticket-100_boundary-review/RESULTS.md).
-  The historical pricing bias remains unresolved. Use the analytic
-  implementation for European reference prices.
+  The historical pricing bias remains unresolved.
+- **Heston integration.** The fixed 32-point rule can make a
+  [seven-day call](../docs/Results.md#heston-prices-across-strikes)
+  more expensive at a higher strike. Check prices independently,
+  including those used to infer volatility.
 - WRDS live runs are gated by environment variables (`WRDS_ENABLED=1` + credentials); MARKET tests skip without them (`wrds_pipeline/tests/test_wrds_pipeline.py`).
 - RESOLVED (2025-12-23): WRDS pipeline previously lacked explicit as-of guards for `quote_date` mismatches in calibration/OOS; hard checks and poison FAST tests added. Run log: `docs/agent_runs/20251223_183500_ticket-02_wrds-asof-checks/`.
 - RESOLVED (2025-12-25): Headline synthetic scripts previously allowed implicit defaults; now require frozen protocol configs and record hashes in manifest/metrics snapshot. Run log: `docs/agent_runs/20251225_221338_ticket-04_freeze-validation-grid/`.

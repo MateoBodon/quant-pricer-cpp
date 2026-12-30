@@ -274,7 +274,7 @@ def smoke_pcg_workers(cli: Path) -> None:
         result = json.loads(
             subprocess.check_output(cmd, env=env, stderr=subprocess.PIPE)
         )
-        assert result.pop("threads") in (1, threads)
+        assert result.pop("threads") == 1
         assert result["actual_threads"] == 1
         if "--greeks" in args:
             assert result["greeks_actual_threads"] == 1

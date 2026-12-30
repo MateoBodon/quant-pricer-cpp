@@ -24,7 +24,9 @@ studies and release artifacts were outside this run.
   for calls, sensitivities and a barrier option with seeds zero, 17
   and the largest unsigned 64-bit integer. Limiting four requested
   workers to one gave the same values. Two workers draw different
-  streams by design.
+  streams by design. The first Windows CI run exceeded the requested
+  cap. The CLI now applies the cap before setting the OpenMP team
+  size. The regression checks both the request and the observed team.
 
 ## Checks that caught a wrong payoff
 

@@ -86,9 +86,19 @@ quant::rng::Mode parse_rng_mode(const std::string& token) {
 
 void apply_thread_override(int threads) {
 #ifdef QUANT_HAS_OPENMP
-    if (threads > 0) {
-        omp_set_num_threads(threads);
+    // Some runtimes accept omp_set_num_threads but ignore OMP_THREAD_LIMIT.
+    // Cap the request before the price and Greeks regions select their streams.
+    int requested = threads > 0 ? threads : omp_get_max_threads();
+    if (const char* raw = std::getenv("OMP_THREAD_LIMIT")) {
+        char* end = nullptr;
+        errno = 0;
+        const long cap = std::strtol(raw, &end, 10);
+        while (*end && std::isspace(static_cast<unsigned char>(*end)))
+            ++end;
+        if (!errno && !*end && cap > 0 && cap < requested)
+            requested = static_cast<int>(cap);
     }
+    omp_set_num_threads(requested);
 #else
     (void)threads;
 #endif

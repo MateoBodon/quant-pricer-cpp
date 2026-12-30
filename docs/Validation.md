@@ -131,7 +131,8 @@ paths that survived. The survivors' terminal prices have a different
 distribution. On each survivor the adjusted payoff was
 
 ```text
-max(S_T − 100, 0) + 100 − S_T = max(100 − S_T, 0)
+  max(S_T − 100, 0) + 100 − S_T
+= max(100 − S_T, 0)
 ```
 
 That is the payoff of a down-and-out **put**. The analytic prices

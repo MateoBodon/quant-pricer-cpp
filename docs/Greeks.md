@@ -54,10 +54,17 @@ P × ((Z² − 1) / σ − Z √T)
 **Gamma.** Differentiating the zero-or-one exercise indicator as if it
 were smooth would miss the effect of paths crossing the strike. The
 engine reports both a likelihood-ratio estimate and a mixed estimate.
+Write `w = σ √T` for volatility over the remaining term. The
+likelihood-ratio contribution is
 
 ```text
-Likelihood ratio    P × (Z² − 1 − σ √T Z) / (S² σ² T)
-Mixed               D × Z / (S σ √T) − D / S
+P × (Z² − 1 − w Z) / (S w)²
+```
+
+The mixed estimate differentiates the pathwise delta instead.
+
+```text
+D × (Z / w − 1) / S
 ```
 
 Python exposes `gamma_lrm` and `gamma_mixed`. The CLI retains the JSON
@@ -73,7 +80,8 @@ contributes zero. For a call that finishes in the money, the contribution
 with dividend yield `q` and strike `K` is
 
 ```text
-exp(−rT) × [X × (q + σ² / 2 − σ Z / (2 √T)) − r K]
+a = q + σ² / 2 − σ Z / (2 √T)
+exp(−rT) × (X a − r K)
 ```
 
 The distinction matters close to expiry. An at-the-money call with

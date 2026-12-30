@@ -86,7 +86,9 @@ build/quant_cli mc 100 100 0 0 .2 1 64 17 1 none none 1 --rng=pcg64 --threads=1 
 ```
 
 For vanilla and barrier Monte Carlo, `threads` is the configured maximum
-(one in a serial build). The runtime can supply fewer workers.
+(one in a serial build). The CLI caps the requested number at
+`OMP_THREAD_LIMIT` when set to a positive integer. The runtime can
+supply fewer workers.
 `actual_threads` records the simulation team size, or zero for a direct
 solution. `greeks_actual_threads` records the separate Greeks run.
 With multiple workers, PCG64 assigns each worker a different starting

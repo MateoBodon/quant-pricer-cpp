@@ -82,6 +82,42 @@ all three reported call prices are effectively zero. For the
 the lower bound alone is `100 exp(−0.01) − 100 exp(−0.03) ≈ 1.96`.
 Those timings cannot support a speed claim for a correctly priced call.
 
+<a name="heston-strike-check"></a>
+
+### Heston prices across strikes
+
+A call struck at 106 pays at least as much as a call struck at 108
+on every path. With seven days left, the native analytic method gives
+the opposite ranking. Both prices look plausible in isolation.
+
+| Strike | Native call | QuantLib call |
+| ---: | ---: | ---: |
+| 106 | 0.000774 | 0.004485 |
+| 108 | 0.002076 | 0.000202 |
+
+The comparison uses the same annual rates and 7/365 years to expiry.
+QuantLib 1.42.1 used the analytic Heston engine with adaptive
+integration and a second engine with exponential fitting.
+Reintegrating the native characteristic function with adaptive
+quadrature also restores the order. The fixed 32-point rule misses
+part of the integral for these short maturities.
+
+```python
+import pyquant_pricer as qp
+
+m = qp.HestonMarket()
+m.spot, m.rate, m.dividend, m.time = 100, .0375, .0125, 7 / 365
+h = qp.HestonParams()
+h.kappa, h.theta, h.sigma, h.rho, h.v0 = 2.1, .0529, .38, -.55, .0324
+for strike in (106, 108):
+    m.strike = strike
+    print(strike, qp.heston_call_analytic(m, h))
+```
+
+Check the price across nearby strikes before interpreting an implied
+volatility. An increasing call price rules out the result immediately.
+A decreasing price alone cannot establish accuracy.
+
 **Heston simulation.** In the [base case](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/heston_qe_vs_analytic.csv)
 with 64 steps and 80,000 paths, the quadratic-exponential estimate
 was 8.81843 against 7.68842 analytically. The [variance update](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/src/heston.cpp#L253-L263)
@@ -93,7 +129,9 @@ can return a negative call price for an ordinary set of parameters.
 It uses its own formula. The native analytic interface takes parameters
 as inputs and performs no calibration.
 
-**QuantLib.** The [older comparison](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/ql_parity/ql_parity.csv)
+### Archived QuantLib comparison
+
+The [older comparison](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/ql_parity/ql_parity.csv)
 contains three prices. All three absolute gaps are below 0.01 price
 units. The [date conversion](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/scripts/ql_parity.py#L69-L78)
 gives QuantLib 182 days for the half-year call. The CLI receives 0.5

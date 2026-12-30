@@ -13,6 +13,12 @@ maturity theta, expected shortfall and exception counts. The
 distinguish local measurements from the archived results. No
 benchmark table or release asset was replaced.
 
+The Windows CLI check showed that the OpenMP runtime could supply
+more workers than the configured limit. The CLI now applies that
+limit before requesting workers. An independent comparison also
+found [a reversal in Heston call prices](docs/Results.md#heston-prices-across-strikes).
+The Heston integrator needs a separate correction.
+
 [Ticket 103](docs/tickets/ticket-103_pricing-guide.md) removed a stock
 adjustment from barrier Monte Carlo. Applied only to surviving paths,
 it could turn a call payoff into a put. The [pricing guide](docs/Validation.md)

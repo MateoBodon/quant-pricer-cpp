@@ -106,15 +106,18 @@ antithetic complement both lie strictly inside (0, 1).
 
 For a continuously monitored barrier, two safe endpoints can conceal
 a crossing. The [barrier engine](../src/mc_barrier.cpp) first checks
-both endpoints. Conditional on both being on the safe side, for
-constant volatility over the step it uses the crossing probability
+both endpoints. If neither touches the barrier `B`, the crossing
+probability still depends on the distance from each stock price
+(`S₀` and `S₁`) to the barrier. For constant volatility `σ` over a
+step of length `Δt`, the engine calculates
 
 ```text
-p = exp(−2 log(B / S₀) log(B / S₁) / (σ² Δt))
+a = log(B / S₀)
+b = log(B / S₁)
+p = exp(−2 a b / (σ² Δt))
 ```
 
-Here `B` is the barrier and `S₀` and `S₁` are the stock prices at the
-ends of the step. The engine compares a uniform draw with `p`. A step
+The engine compares a uniform draw with `p`. A step
 with zero volatility needs only the endpoint check.
 
 For scheduled inputs the barrier engine takes the rate, dividend yield and
@@ -178,9 +181,10 @@ the price is accurate.
 
 The [analytic implementation](../src/heston.cpp) integrates the
 characteristic function for a European call and uses put–call parity
-for a put. Use it for the European reference price. The experimental
-quadratic-exponential simulation has a [variance update error](Results.md)
-that can turn positive draws into zero.
+for a put. The fixed integration grid can reverse the order of
+[short-dated calls at neighboring strikes](Results.md#heston-prices-across-strikes).
+The experimental quadratic-exponential simulation can turn positive
+variance draws into zeros.
 
 The [standalone calibration script](../data/README.md) evaluates a
 different pricing formula. It can return negative call prices even

@@ -17,3 +17,7 @@
   give the correction for an atom at the quantile. The
   [risk tests](../../../tests/test_risk.cpp) include ties and
   fractional observations.
+- [OpenMP 5.1, section 6.10](https://www.openmp.org/spec-html/5.1/openmpse67.html)
+  specifies the thread limit. Microsoft lists the [environment variables
+  supported by its runtime](https://learn.microsoft.com/en-us/cpp/parallel/openmp/reference/openmp-environment-variables?view=msvc-170).
+  The CLI enforces a positive limit before setting the thread count.
