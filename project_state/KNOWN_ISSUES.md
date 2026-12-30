@@ -19,6 +19,19 @@ commands:
 
 # Known Issues
 
+## January 2026 validation archive
+
+GitHub shows only `max` for the first highlight in the archived
+summary. Read the [detailed table](../docs/artifacts/metrics_summary.md#tri-engine-agreement)
+for the two price errors and the sampling check. New reports use
+one row per method.
+
+Earlier versions could overwrite a report even when a required
+comparison returned a parse error. Check the recorded statuses before
+using a prior report. Missing source columns could also cause the
+calibration input to be labeled as a sample. Check the provenance of
+the pricing rows independently in that case.
+
 ## Barrier Monte Carlo on earlier builds
 
 At [998539ea](https://github.com/MateoBodon/quant-pricer-cpp/blob/998539ea0b285ec104190634fac7ee3f84210f00/src/mc_barrier.cpp#L189-L203),

@@ -2,6 +2,12 @@
 
 ## 2026-12-30
 
+The [January comparison](docs/ValidationHighlights.md) gives the
+pricing errors at each strike. The [report generator](scripts/generate_metrics_summary.py)
+now puts the two methods on separate rows and distinguishes model
+checks from measurements of simulation speed. [Ticket 106](docs/tickets/ticket-106_validation-archive.md)
+also covers missing inputs and the protection of prior reports.
+
 [Ticket 105](docs/tickets/ticket-105_heston-pricing.md) corrects
 the reversed Heston call prices and the variance draw. The
 [pricing comparison](docs/Results.md#heston-prices-across-strikes)
