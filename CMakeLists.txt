@@ -131,9 +131,12 @@ if(HAS_OPENMP)
   target_link_libraries(quant_pricer PUBLIC OpenMP::OpenMP_CXX)
 endif()
 
-# Executable for CLI (placeholder)
+# Command-line pricing and the averaging example
 add_executable(quant_cli src/main.cpp)
 target_link_libraries(quant_cli PRIVATE quant_pricer)
+
+add_executable(asian_samples benchmarks/asian_samples.cpp)
+target_link_libraries(asian_samples PRIVATE quant_pricer)
 
 # Tests
 enable_testing()
@@ -200,7 +203,7 @@ set_tests_properties(heston_calibration_fast PROPERTIES LABELS "FAST")
 
 add_test(
   NAME qmc_vs_prng_equal_time_fast
-  COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_qmc_fast.py
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_qmc_fast.py $<TARGET_FILE:asian_samples>
 )
 set_tests_properties(qmc_vs_prng_equal_time_fast PROPERTIES LABELS "FAST")
 
@@ -312,7 +315,7 @@ set_tests_properties(market_wrds_pipeline PROPERTIES LABELS "MARKET" SKIP_RETURN
 
 # Apply sanitizer flags to targets if requested
 if(SANITIZER_COMPILE_FLAGS OR SANITIZER_LINK_FLAGS)
-  foreach(tgt IN ITEMS quant_pricer quant_cli unit_tests micro_bench bench_mc bench_pde)
+  foreach(tgt IN ITEMS quant_pricer quant_cli asian_samples unit_tests micro_bench bench_mc bench_pde)
     if(TARGET ${tgt})
       if(SANITIZER_COMPILE_FLAGS)
         target_compile_options(${tgt} PRIVATE ${SANITIZER_COMPILE_FLAGS})

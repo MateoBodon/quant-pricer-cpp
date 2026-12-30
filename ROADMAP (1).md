@@ -30,8 +30,10 @@ grid. Keep those costs separate from the reference integration.
 The [Asian tests](tests/test_asian.cpp) check the single-date payoff
 and a geometric control with seven observations. Both methods in
 the [native benchmark](benchmarks/bench_mc.cpp) now price the same
-64-fixing contract. An independent Asian price would let readers
-distinguish bias from the variation across runs.
+64-fixing contract. The [independent bounds](docs/Asian.md)
+now separate pricing error from variation across runs. Extending the
+recursion to irregular dates requires reversing the order of the
+time steps along with their return distributions.
 
 A discrete lookback can miss an extreme between observations.
 The [nested-grid check](tests/test_lookback.cpp) verifies that adding

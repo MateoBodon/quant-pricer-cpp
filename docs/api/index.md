@@ -94,10 +94,13 @@ one adjustment even changed the payoff into a put. The
 [validation guide](../Validation.md) gives a check you can reproduce
 and explains which settings to use on older builds.
 
-For a European call, a [second example](https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Validation.html#sobol-sampling-and-the-first-path)
-shows why one Sobol point can dominate an entire average. Compare
-the estimate with the analytic price, then change the order in which
-the simulation fills in the path.
+For a European call, the [first Sobol point](https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Validation.html#sobol-sampling-and-the-first-path)
+once dominated the average. Compare the estimate with the analytic
+price, then change the order in which the simulation fills in the path.
+
+An [Asian call](../Asian.md) depends on every fixing.
+You can still bound its price without simulating a path. The example
+uses those bounds to interpret two sets of estimates.
 
 The [Heston comparison](https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Results.html#heston-strike-check)
 starts with two calls whose prices came out in the wrong order.

@@ -17,6 +17,12 @@ commands:
 
 ## Unreleased regression checks
 
+The [64-fixing Asian call](../docs/Asian.md) has a
+calculated price between 5.112449 and 5.112499. The first 16 shifted
+Sobol runs averaged 5.112217. The next 512 averaged 5.112464. The
+[Python report](../docs/Results.md#measuring-pricing-error) prices
+a different contract with 12 fixings.
+
 The [barrier put](../docs/product/BARRIER_PUT.md) at spot 100 has
 delta +0.099973 before activation. The old grid reported −0.601929.
 The revised 201-node calculation gives +0.099970. A separate

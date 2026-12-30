@@ -364,7 +364,7 @@ a:focus-visible,
 }
 
 /* Retain the alternative text for readers who cannot see the chart. */
-#doc-content .textblock .image:has(object[data$="barrier-delta.svg"]) .caption {
+#doc-content .textblock .image:has(object[data$="barrier-delta.svg"], object[data$="asian-prices.svg"]) .caption {
   position: absolute;
   width: 1px;
   height: 1px;

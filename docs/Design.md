@@ -316,6 +316,9 @@ var  = σ² T b c
 
 The [seven-date check](../tests/test_asian.cpp) computes the variance
 a second way, from the covariance of each pair of observation dates.
+For the arithmetic average, the [price bounds](Asian.md)
+use the distribution of the sum. That calculation is independent
+of both the geometric control and the draws.
 
 Use `--no_cv` to compare the unadjusted price on the same draws. The
 CLI averages antithetic pairs, so `64` requests 64 pairs. One pair

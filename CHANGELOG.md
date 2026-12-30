@@ -11,6 +11,11 @@
 
 ## Unreleased
 
+- The [Asian price check](docs/Asian.md) computes
+  bounds for two averaging schedules. Run `asian_samples` to see
+  individual C++ estimates. The Python sampling chart now shows
+  pricing error in place of dispersion. The measurements CSV keeps
+  the standard deviations and adds price and error bounds.
 - The [barrier solver](docs/product/BARRIER_PUT.md) now differentiates
   the correct contract and uses one price for scalar and Greek calls.
   Rebuild the extension for `BarrierPdeParams`, `barrier_pde_greeks`

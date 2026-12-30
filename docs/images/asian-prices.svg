@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="442" viewBox="0 0 386 267" role="img" aria-labelledby="title desc">
+<title id="title">Shifted Sobol estimates of a 64-fixing call price</title>
+<desc id="desc">The first 16 runs averaged 5.112217. Two estimated standard errors above that mean still fell below the lower price bound. The next 512 averaged 5.112464, inside the independently calculated range.</desc>
+<rect width="386" height="267" rx="9" fill="#f5f9f8"/>
+<g font-family="system-ui, sans-serif" style="font-variant-numeric:tabular-nums">
+<text x="17" y="29" fill="#142d36" font-size="20" font-weight="690" text-anchor="start">Shifted Sobol estimates</text>
+<path d="M20 51 L48 51" stroke="#154974" stroke-width="2.6"/>
+<path d="M20 45 L20 57" stroke="#154974" stroke-width="2"/>
+<path d="M48 45 L48 57" stroke="#154974" stroke-width="2"/>
+<circle cx="34" cy="51" r="5.3" fill="#154974" stroke="white" stroke-width="1.7"/>
+<text x="58" y="56" fill="#154974" font-size="15" font-weight="590" text-anchor="start">Mean ± 2 SE</text>
+<rect x="194" y="43" width="13" height="15" fill="#a2dac6" stroke="#006952" stroke-width="1.2"/>
+<text x="215" y="56" fill="#006952" font-size="15" font-weight="590" text-anchor="start">Price bounds</text>
+<text x="17" y="87" fill="#142d36" font-size="16" font-weight="640" text-anchor="start">First 16 runs</text>
+<text x="368" y="87" fill="#154974" font-size="16" font-weight="620" text-anchor="end">5.112217</text>
+<path d="M36 109 L350 109" stroke="#baccca" stroke-width="1"/>
+<path d="M36 98 L36 120" stroke="#98b1af" stroke-width="1"/>
+<path d="M140.667 98 L140.667 120" stroke="#98b1af" stroke-width="1"/>
+<path d="M245.333 98 L245.333 120" stroke="#98b1af" stroke-width="1"/>
+<path d="M350 98 L350 120" stroke="#98b1af" stroke-width="1"/>
+<rect x="271.339" y="95" width="25.681" height="28" fill="#a2dac6" stroke="#006952" stroke-width="1.2"/>
+<path d="M61.416 109 L237.736 109" stroke="#154974" stroke-width="2.6"/>
+<path d="M61.416 103 L61.416 115" stroke="#154974" stroke-width="2"/>
+<path d="M237.736 103 L237.736 115" stroke="#154974" stroke-width="2"/>
+<circle cx="149.576" cy="109" r="5.3" fill="#154974" stroke="white" stroke-width="1.7"/>
+<text x="17" y="167" fill="#142d36" font-size="16" font-weight="640" text-anchor="start">Next 512 runs</text>
+<text x="368" y="167" fill="#154974" font-size="16" font-weight="620" text-anchor="end">5.112464</text>
+<path d="M36 189 L350 189" stroke="#baccca" stroke-width="1"/>
+<path d="M36 178 L36 200" stroke="#98b1af" stroke-width="1"/>
+<path d="M140.667 178 L140.667 200" stroke="#98b1af" stroke-width="1"/>
+<path d="M245.333 178 L245.333 200" stroke="#98b1af" stroke-width="1"/>
+<path d="M350 178 L350 200" stroke="#98b1af" stroke-width="1"/>
+<rect x="271.339" y="175" width="25.681" height="28" fill="#a2dac6" stroke="#006952" stroke-width="1.2"/>
+<path d="M256.014 189 L301.343 189" stroke="#154974" stroke-width="2.6"/>
+<path d="M256.014 183 L256.014 195" stroke="#154974" stroke-width="2"/>
+<path d="M301.343 183 L301.343 195" stroke="#154974" stroke-width="2"/>
+<circle cx="278.679" cy="189" r="5.3" fill="#154974" stroke="white" stroke-width="1.7"/>
+<text x="36" y="226" fill="#435d62" font-size="14.5" font-weight="510" text-anchor="middle">5.1120</text>
+<text x="140.667" y="226" fill="#435d62" font-size="14.5" font-weight="510" text-anchor="middle">5.1122</text>
+<text x="245.333" y="226" fill="#435d62" font-size="14.5" font-weight="510" text-anchor="middle">5.1124</text>
+<text x="350" y="226" fill="#435d62" font-size="14.5" font-weight="510" text-anchor="middle">5.1126</text>
+<text x="193" y="252" fill="#435d62" font-size="15" font-weight="580" text-anchor="middle">Price per option</text>
+</g>
+</svg>

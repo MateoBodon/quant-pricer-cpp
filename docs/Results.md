@@ -199,7 +199,10 @@ The [native comparison](https://github.com/MateoBodon/quant-pricer-cpp/blob/main
 holds sample size fixed and reports elapsed time separately. It gives
 both methods the same observation dates, including all 64 fixings of
 the Asian call. Each standard error describes the mean of 16 prices.
-A bias that affects every run can leave that error small.
+The [independent bounds](Asian.md) show how a tight
+cluster of estimates can still miss the price. The mean of the first
+16 shifted Sobol runs fell below the lower bound. The mean of
+the next 512 fell inside the range.
 
 ### Historical projections
 
@@ -216,20 +219,57 @@ keeps those columns for readers of the historical format.
 
 ### Measuring pricing error
 
-The chart shows how much the estimates vary across runs at each
-path count, alongside the time each run took. To check accuracy,
-open the companion `_measurements.csv`. For the European call,
-`reference_price` gives the Black–Scholes value and `price_rmse`
-gives the root mean square distance of the individual estimates
-from it. Both are in price units.
+In the [12-date calculation](Asian.md), doubling the number
+of pseudorandom paths from 8,192 to 16,384 raised the sample
+standard deviation from 0.0622 to 0.0633. Yet the upper bound
+on root mean square error (RMSE) fell from 0.0718 to 0.0681.
+The second mean was closer to the option price.
 
-If all the estimates miss the price by the same amount, their
-sample standard deviation (`sd_price`) is zero. The RMSE still
-equals the size of the miss. More generally, for `n` runs, square
-the difference between the mean estimate and the reference, then
-add `(n − 1) / n` times the sample variance. The square root of that
-sum is the RMSE. The script has no independent price for the
-arithmetic Asian call, so its two reference columns are empty.
+To produce the chart and measurements with the default seed
+of 4242, install the [report dependencies](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/requirements-artifacts.txt)
+and run this from the source directory. It writes to a new
+temporary directory and prints the paths.
+
+```sh
+(
+  set -e
+  cd scripts
+  t=${TMPDIR:-/tmp}
+  d=$(mktemp -d "$t/run.XXXXXX")
+  m=$d/run.json
+  QUANT_MANIFEST_PATH=$m \
+  python \
+  qmc_vs_prng_equal_time.py \
+    --csv "$d/prices.csv" \
+    --output "$d/prices.png"
+)
+```
+
+Each point covers 12 runs. The Python script uses SciPy's
+scrambled Sobol sequence. The 64-date C++ example uses digital
+shifts. The chart compares individual runs with the Black–Scholes
+price for the European call and shows the upper RMSE bound for the
+Asian call. The lower panels show mean elapsed time per run,
+including the work of generating each set of draws. Neither timer
+includes the independent calculation.
+
+If every run returns the same wrong price, the sample standard
+deviation is zero. The RMSE is the absolute pricing error. In general,
+the squared RMSE is the squared difference between the mean and
+the reference plus `(n − 1) / n` times the sample variance of the
+`n` runs.
+
+For the Asian call the smallest possible RMSE uses the point in
+the price range nearest the mean. This can be the mean itself.
+The largest uses the farther endpoint. The companion file
+`prices_measurements.csv` reports both.
+
+- `sd_price` measures variation across the runs.
+- `reference_low` and `reference_high` give the price bounds.
+  `price_rmse_low` and `price_rmse_high` give the implied limits
+  on the RMSE, in price units.
+- For the European call the endpoints coincide. Only that call
+  has a single `reference_price` and `price_rmse`.
 
 ### The earlier barrier benchmark
 
