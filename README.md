@@ -158,6 +158,11 @@ seeds. Switch from forward order to a Brownian bridge and the
 first draw fixes the terminal stock price. The other draws matter
 for contracts that depend on the path.
 
+For a call on an average, each observation matters. The
+[Asian call example](docs/Asian.md) bounds the
+price without drawing a single path. Compare the first 16 estimates
+with those bounds, then repeat the calculation with fresh seeds.
+
 ## Check a Heston price across strikes
 
 A call with a strike of 106 pays at least as much as a call struck
@@ -217,7 +222,7 @@ for open questions.
 [Citation](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/CITATION.cff) ·
 [Contributing](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/CONTRIBUTING.md)
 
-Codex prepared the guides and implemented and tested the corrections
-to sensitivities, barrier pricing, exercise decisions, Heston pricing
-and calibration, implied volatility, Monte Carlo estimates and
-risk statistics.
+Codex prepared the guides and the independent Asian price check.
+It also implemented and tested the corrections to sensitivities,
+barrier pricing, exercise decisions, Heston pricing and calibration,
+implied volatility, Monte Carlo estimates and risk statistics.

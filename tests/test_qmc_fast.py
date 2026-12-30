@@ -15,6 +15,84 @@ from pathlib import Path
 from unittest.mock import patch
 
 
+def check_bounds(comparison) -> None:
+    import asian_bounds as model
+    import numpy as np
+    from scipy.integrate import quad
+    from scipy.special import ndtr
+
+    # Two observations give a one-dimensional integral after conditioning
+    # on the first price. There is no binning or reversal of increments.
+    width = 0.2 / math.sqrt(2)
+
+    def integrand(z):
+        first = math.exp(width * z)
+        strike = 2 / first - 1
+        second = math.exp(0.01)
+        if strike <= 0:
+            payoff = second - strike
+        else:
+            d = -math.log(strike) / width
+            payoff = second * ndtr(d + width) - strike * ndtr(d)
+        return first * payoff * math.exp(-z * z / 2) / math.sqrt(2 * math.pi)
+
+    direct = (
+        50 * math.exp(-0.02) * quad(integrand, -12, 12, epsabs=1e-13, epsrel=1e-13)[0]
+    )
+    a, b = model.bounds(1, 128)
+    assert (
+        a == b
+        and abs(a - comparison.black_scholes_call(comparison.MarketSpec())) < 1e-12
+    )
+    lo, hi = model.bounds(2, 256)
+    assert lo < direct < hi and hi - lo < 7e-5
+    # The final bin has mass 0.3 and mean 3. Its contribution above 2 is
+    # 0.3, regardless of how much probability lies in the first two bins.
+    cuts = np.array([1.0, 2.0])
+    p = np.array([0.2, 0.5, 0.3])
+    m = np.array([0.1, 0.7, 0.9])
+    nodes, weights, extra = model._compress(cuts, p, m, True)
+    np.testing.assert_allclose(weights, [0.1, 0.4, 0.5], rtol=0, atol=1e-14)
+    assert abs(extra - 0.3) < 1e-14 and abs(weights @ nodes + extra - m.sum()) < 1e-14
+    nodes, weights, extra = model._compress(cuts, p, m, False)
+    np.testing.assert_allclose(nodes, [0.5, 1.4, 3.0])
+    assert extra == 0
+    # The nearest possible reference can be an interior point.
+    assert model.rmse_range(2.0, 0.0, 3, 1.0, 4.0) == (0.0, 2.0)
+    assert model.rmse_range(2.0, 0.0, 3, 3.0, 4.0) == (1.0, 2.0)
+    for market, n in (
+        (comparison.MarketSpec(spot=99), 12),
+        (comparison.MarketSpec(), 64),
+    ):
+        try:
+            comparison.asian_reference(market, n)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Attached a reference for a different contract")
+    if len(sys.argv) > 1:
+        native = subprocess.check_output([sys.argv[1]], text=True)
+        rows = model._samples(io.StringIO(native))
+        assert len(rows) == 16
+        # A coarse calculation still distinguishes these contracts and
+        # catches an extra fixing at inception (about 0.079 price units).
+        low, high = model.bounds(64, 128)
+        assert 5.10 < low < 5.112466 < high < 5.13
+        for column in zip(*rows):
+            assert low - 0.01 < sum(column) / len(column) < high + 0.01
+        for invalid in [
+            native[:-1].rsplit("\n", 1)[0],
+            native.replace("\n1,", "\n2,", 1),
+            native + "17,1,nan\n",
+        ]:
+            try:
+                model._samples(io.StringIO(invalid))
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Accepted an incomplete or invalid run")
+
+
 def main() -> None:
     repo_root = Path(__file__).resolve().parents[1]
 
@@ -85,26 +163,48 @@ def main() -> None:
         sys.path.insert(0, str(repo_root / "scripts"))
         import qmc_vs_prng_equal_time as comparison
 
+        check_bounds(comparison)
         reference = 8.916037278572539
         for row in measured:
-            if row["payoff"] == "asian":
+            kind = row["payoff"]
+            low, high = float(row["reference_low"]), float(row["reference_high"])
+            if kind == "asian":
                 assert not row["price_rmse"] and not row["reference_price"]
-                continue
-            assert math.isclose(
-                float(row["reference_price"]), reference, abs_tol=2e-14, rel_tol=0.0
-            )
+                assert low < 5.37808634 < high and high - low < 4e-5
+            else:
+                assert low == high == float(row["reference_price"])
+                assert math.isclose(low, reference, abs_tol=2e-14, rel_tol=0.0)
             n = int(row["paths"])
             base = 101 + [256, 512, 1024, 2048].index(n) * 199
             prices = [
                 comparison.estimator(
-                    comparison.MarketSpec(), n, row["method"], base + j * 991, "call", 1
+                    comparison.MarketSpec(),
+                    n,
+                    row["method"],
+                    base + j * 991,
+                    kind,
+                    12 if kind == "asian" else 1,
                 )
                 for j in range(6)
             ]
-            error = math.sqrt(sum((x - reference) ** 2 for x in prices) / len(prices))
+            mean = sum(prices) / len(prices)
+            candidates = [low, high]
+            if low <= mean <= high:
+                candidates.append(mean)
+            errors = [
+                math.sqrt(sum((x - ref) ** 2 for x in prices) / len(prices))
+                for ref in candidates
+            ]
             assert math.isclose(
-                float(row["price_rmse"]), error, rel_tol=1e-10, abs_tol=3e-14
+                float(row["price_rmse_low"]), min(errors), rel_tol=1e-10, abs_tol=3e-14
             )
+            assert math.isclose(
+                float(row["price_rmse_high"]), max(errors), rel_tol=1e-10, abs_tol=3e-14
+            )
+            if kind == "call":
+                assert math.isclose(
+                    float(row["price_rmse"]), min(errors), rel_tol=1e-10, abs_tol=3e-14
+                )
         # A set of identical estimates can have zero dispersion and a large error.
         assert comparison.pricing_error(9.0, 0.0, 10.0, 6) == 1.0
         # A late error must leave both tables, the plot and the prior
@@ -137,11 +237,25 @@ def main() -> None:
         assert not list(tmp_dir.glob(".report-*"))
 
         if not png_path.is_file():
-            raise AssertionError("The measured dispersion figure is missing")
+            raise AssertionError("The pricing error figure is missing")
         manifest = json.loads(manifest_path.read_text())
         qmc_entry = manifest["runs"].get("qmc_vs_prng_equal_time")
         if not qmc_entry:
             raise AssertionError("Manifest missing qmc_vs_prng_equal_time entry")
+        ref = qmc_entry["asian_reference"]
+        assert (
+            ref["settings"]["fixings"] == 12
+            and ref["settings"]["include_spot"] is False
+        )
+        assert ref["low"] == float(measured[-1]["reference_low"])
+        assert ref["high"] == float(measured[-1]["reference_high"])
+        settings = json.dumps(ref["settings"], sort_keys=True, allow_nan=False).encode()
+        assert hashlib.sha256(settings).hexdigest() == ref["sha256"]
+        assert qmc_entry["figure_statistic"] == "run_price_rmse_upper"
+        assert {Path(s["path"]).as_posix() for s in qmc_entry["inputs"]} == {
+            "scripts/asian_bounds.py",
+            "scripts/qmc_vs_prng_equal_time.py",
+        }
         seed = qmc_entry.get("seed")
         if seed != 101:
             raise AssertionError(

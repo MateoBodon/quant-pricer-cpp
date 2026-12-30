@@ -27,7 +27,7 @@ python -m pip install -r requirements-dev.txt
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
   -DPython3_EXECUTABLE="$(command -v python)" \
   -DQUANT_ENABLE_OPENMP=OFF
-cmake --build build --target unit_tests quant_cli -j 1
+cmake --build build --target unit_tests quant_cli asian_samples -j 1
 ```
 
 For an installed Python extension, run `python -m pip install .`
@@ -157,6 +157,8 @@ any files it produced and start again in a new directory.
   estimated price averages 16 runs of 4,096 pairs on one thread.
   The elapsed time covers all 16 runs. Their standard deviation
   divided by four estimates the standard error of the mean.
+  The [Asian price check](Asian.md) compares the
+  64-fixing estimates with bounds computed without sampling.
 - The finite-difference check compares the timed call prices with
   the errors recorded on the same grids. The American put benchmark
   records the number of solver iterations separately from the number

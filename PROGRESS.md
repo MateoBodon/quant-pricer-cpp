@@ -2,6 +2,13 @@
 
 ## 2026-12-30
 
+[Ticket 111](docs/tickets/ticket-111_asian-bounds.md) gives the
+12-date and 64-date Asian calls separate reference ranges. The
+[first 16 estimates](docs/Asian.md) prompted a check
+with fresh seeds. The follow-up mean fell inside the calculated
+range. The report keeps the earlier projections separate from
+pricing error at each measured path count.
+
 [Ticket 110](docs/tickets/ticket-110_barrier-greeks.md) started
 with two barrier puts whose prices added up correctly while their
 deltas had the same sign. The [worked example](docs/product/BARRIER_PUT.md)

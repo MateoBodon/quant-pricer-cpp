@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Measure price dispersion and elapsed time at each fixed path count.
+"""Measure pricing error and elapsed time at each fixed path count.
 
 The original CSV keeps its column names for old readers. Its rmse_* fields
 project standard deviations by assuming inverse square root scaling for both
 methods. The chart and companion measurements CSV use the actual runs.
-For the European call the measurements also report pricing errors against
-Black–Scholes. The arithmetic Asian call has no reference in this script.
+European errors use Black–Scholes. Arithmetic Asian errors use a separate
+calculation of lower and upper prices for the same 12 fixings.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import math
 import shlex
 import sys
@@ -22,10 +24,12 @@ from typing import Dict, List, Tuple
 import matplotlib
 
 matplotlib.use("Agg")
+import asian_bounds
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from manifest_utils import ARTIFACTS_ROOT, MANIFEST_PATH, update_run
+from matplotlib.ticker import FuncFormatter
 from report_files import stage_report
 from scipy.stats import norm, qmc
 
@@ -137,16 +141,31 @@ def dispersion_over_replicates(
 
 def pricing_error(mean: float, sd: float, reference: float, reps: int) -> float:
     """RMS error of the individual runs, with sd computed using divisor reps−1."""
-    if (
-        reps < 2
-        or not math.isfinite(sd)
-        or sd < 0
-        or not math.isfinite(mean - reference)
-    ):
-        raise ValueError(
-            "Expected finite prices and a sample deviation from at least two runs"
-        )
-    return math.hypot(mean - reference, sd * math.sqrt((reps - 1) / reps))
+    if not math.isfinite(mean - reference):
+        raise ValueError("Expected a finite difference from the reference")
+    return asian_bounds.rmse_range(mean, sd, reps, reference, reference)[0]
+
+
+def asian_reference(mkt: MarketSpec, steps: int) -> dict:
+    """Match every input before attaching the independent calculation."""
+    expected = MarketSpec(
+        asian_bounds.SPOT,
+        asian_bounds.STRIKE,
+        asian_bounds.RATE,
+        asian_bounds.DIVIDEND,
+        asian_bounds.VOL,
+        asian_bounds.TENOR,
+    )
+    if mkt != expected or steps != 12:
+        raise ValueError("The reference requires the published 12-fixing contract")
+    settings = dict(
+        version=1, market=vars(mkt), fixings=steps, include_spot=False, resolution=1024
+    )
+    raw = json.dumps(settings, sort_keys=True, allow_nan=False).encode()
+    low, high = asian_bounds.bounds(steps, settings["resolution"])
+    return dict(
+        settings=settings, sha256=hashlib.sha256(raw).hexdigest(), low=low, high=high
+    )
 
 
 def main(argv=None) -> None:
@@ -177,7 +196,9 @@ def main(argv=None) -> None:
     measured_path = csv_path.with_name(csv_path.stem + "_measurements.csv")
     try:
         with stage_report(
-            [Path(__file__)], [csv_path, measured_path, fig_path], write_manifest=True
+            [Path(__file__), Path(asian_bounds.__file__)],
+            [csv_path, measured_path, fig_path],
+            write_manifest=True,
         ) as (staged, sources):
             _run(args, csv_path, measured_path, fig_path, staged, sources)
     except (ArithmeticError, ValueError, OSError, RuntimeError) as exc:
@@ -323,6 +344,22 @@ def _run(args, csv_path, measured_path, fig_path, staged, sources) -> None:
                 }
             )
 
+    # The deterministic comparison belongs outside every timing interval.
+    asian = asian_reference(mkt_asian, steps_asian)
+    for row in measurements:
+        low = high = row["reference_price"]
+        if row["payoff"] == "asian":
+            low, high = asian["low"], asian["high"]
+        rmse_low, rmse_high = asian_bounds.rmse_range(
+            row["mean_price"], row["sd_price"], row["replicates"], low, high
+        )
+        row.update(
+            reference_low=low,
+            reference_high=high,
+            price_rmse_low=rmse_low,
+            price_rmse_high=rmse_high,
+        )
+
     summary_df = pd.DataFrame(summary_rows)
     summary_df.to_csv(staged[csv_path], index=False, float_format="%.10f")
     measured = pd.DataFrame(measurements)
@@ -334,7 +371,7 @@ def _run(args, csv_path, measured_path, fig_path, staged, sources) -> None:
     fig.text(
         0.028,
         0.939,
-        "Price dispersion and time at each path count",
+        "Pricing error and runtime",
         fontsize=16,
         weight="bold",
         color="#162e43",
@@ -342,7 +379,7 @@ def _run(args, csv_path, measured_path, fig_path, staged, sources) -> None:
     fig.text(
         0.028,
         0.89,
-        f"Each point summarizes {reps} runs. The spread measures variation across runs, which can share a bias.",
+        f"Each point covers {reps} runs. The Asian call uses the upper bound on pricing error.",
         fontsize=10,
     )
     for col, (kind, _, __, title) in enumerate(payoff_specs):
@@ -354,13 +391,14 @@ def _run(args, csv_path, measured_path, fig_path, staged, sources) -> None:
                 (measured.payoff == kind) & (measured.method == method)
             ]
             for ax, values in zip(
-                axes[:, col], (block.sd_price, 1000 * block.seconds_per_run)
+                axes[:, col], (block.price_rmse_high, 1000 * block.seconds_per_run)
             ):
                 ax.plot(
                     block.paths, values, marker, color=color, label=label, lw=1.8, ms=5
                 )
                 ax.set_xscale("log", base=2)
                 ax.set_yscale("log")
+                ax.yaxis.set_major_formatter(FuncFormatter(lambda y, _: f"{y:g}"))
                 ax.set_xticks(path_grid, [f"{n:,}" for n in path_grid])
                 ax.minorticks_off()
                 ax.grid(axis="y", color="#dae2e8")
@@ -368,7 +406,7 @@ def _run(args, csv_path, measured_path, fig_path, staged, sources) -> None:
                 ax.tick_params(labelsize=9)
         axes[0, col].set_title(title, loc="left", pad=8, color="#162e43", weight="bold")
         axes[1, col].set_xlabel("Paths per run")
-    axes[0, 0].set_ylabel("Price standard deviation")
+    axes[0, 0].set_ylabel("RMSE (price units)")
     axes[1, 0].set_ylabel("Mean time per run (ms)")
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="lower center", ncol=2, frameon=False)
@@ -410,7 +448,8 @@ def _run(args, csv_path, measured_path, fig_path, staged, sources) -> None:
         "summary_rows": summary_rows,
         "command": shlex.join([sys.executable] + sys.argv),
         "measurements": str(measured_path),
-        "figure_statistic": "measured_standard_deviation",
+        "figure_statistic": "run_price_rmse_upper",
+        "asian_reference": asian,
         "csv_statistic": "projected_standard_deviation",
         "european_reference": black_scholes_call(mkt_call),
         "inputs": sources,
