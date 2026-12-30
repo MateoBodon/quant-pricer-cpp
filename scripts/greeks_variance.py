@@ -1,89 +1,72 @@
 #!/usr/bin/env python3
+"""Compare the sampling errors of two gamma estimators using the same pairs."""
 import argparse
 import csv
-import json
 import math
-import os
-import subprocess
+from pathlib import Path
 
+import matplotlib
 
-def run_cli(cli, args):
-    return subprocess.check_output([cli, *map(str, args)], text=True).strip()
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import pyquant_pricer as qp
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--cli", default="build/quant_cli")
-    ap.add_argument("--artifacts", default="artifacts")
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument(
+        "--artifacts",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "docs/artifacts",
+    )
     ap.add_argument("--seed", type=int, default=424242)
     args = ap.parse_args()
+    args.artifacts.mkdir(parents=True, exist_ok=True)
 
-    os.makedirs(args.artifacts, exist_ok=True)
-
-    # Base ATM scenario
-    S, K, r, q, sig, T = 100, 100, 0.03, 0.01, 0.2, 1.0
-    grid = [100000, 200000, 400000, 800000]
-
-    try:
-        import pyquant_pricer as qp
-    except Exception as e:
-        print("error: pyquant_pricer not available:", e)
-        return
-
+    contract = qp.McParams()
+    contract.spot = contract.strike = 100
+    contract.rate = 0.03
+    contract.dividend = 0.01
+    contract.vol = 0.2
+    contract.time = 1
+    contract.seed = args.seed
+    contract.antithetic = True
+    contract.control_variate = False
     rows = []
-    for paths in grid:
-        mp = qp.McParams()
-        mp.spot = S
-        mp.strike = K
-        mp.rate = r
-        mp.dividend = q
-        mp.vol = sig
-        mp.time = T
-        mp.num_paths = paths
-        mp.seed = args.seed
-        mp.antithetic = True
-        mp.control_variate = False
-        g = qp.mc_greeks_call(mp)
-        rows.append(
-            {
-                "paths": paths,
-                "gamma_lrm_se": g.gamma_lrm.std_error,
-                "gamma_mixed_se": g.gamma_mixed.std_error,
-            }
-        )
+    for pairs in (100000, 200000, 400000, 800000):
+        contract.num_paths = pairs
+        result = qp.mc_greeks_call(contract)
+        errors = result.gamma_lrm.std_error, result.gamma_mixed.std_error
+        if not all(math.isfinite(se) and se > 0 for se in errors):
+            raise ValueError(f"Invalid standard error at {pairs} pairs")
+        rows.append((pairs, *errors))
 
-    csv_path = os.path.join(args.artifacts, "greeks_variance.csv")
-    with open(csv_path, "w", newline="") as fh:
-        writer = csv.DictWriter(
-            fh, fieldnames=["paths", "gamma_lrm_se", "gamma_mixed_se"]
-        )
-        writer.writeheader()
-        for row in rows:
-            writer.writerow(row)
+    with (args.artifacts / "greeks_variance.csv").open("w", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(("pairs", "gamma_lrm_se", "gamma_mixed_se"))
+        writer.writerows(rows)
 
-    # Plot
-    try:
-        import matplotlib.pyplot as plt
-
-        has_mpl = True
-    except Exception:
-        has_mpl = False
-    if has_mpl:
-        xs = [row["paths"] for row in rows]
-        lrm = [row["gamma_lrm_se"] for row in rows]
-        mix = [row["gamma_mixed_se"] for row in rows]
-        plt.figure(figsize=(6, 4))
-        plt.loglog(xs, lrm, marker="o", label="Gamma LRM SE")
-        plt.loglog(xs, mix, marker="o", label="Gamma Mixed SE")
-        plt.xlabel("Paths")
-        plt.ylabel("Std Error")
-        plt.title("Gamma estimator variance vs paths")
-        plt.grid(True, which="both", linestyle="--", alpha=0.4)
-        plt.legend()
-        out_png = os.path.join(args.artifacts, "greeks_variance.png")
-        plt.tight_layout()
-        plt.savefig(out_png, dpi=200)
-        plt.close()
+    counts, lr, mixed = zip(*rows)
+    fig, ax = plt.subplots(figsize=(7.2, 4.2), layout="constrained")
+    ax.plot(counts, lr, "o-", color="#1462a5", label="Likelihood ratio")
+    ax.plot(counts, mixed, "s--", color="#007163", label="Mixed estimator")
+    ax.set_title(
+        "Sampling error of call gamma",
+        loc="left",
+        weight="bold",
+        color="#162e43",
+        pad=10,
+    )
+    ax.set_xlabel("Antithetic pairs")
+    ax.set_ylabel("Standard error")
+    ax.set_xticks(counts, [f"{n:,}" for n in counts])
+    ax.set_ylim(bottom=0)
+    ax.yaxis.set_major_formatter("{x:.5f}")
+    ax.grid(axis="y", color="#dae2e8")
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(frameon=False)
+    fig.savefig(args.artifacts / "greeks_variance.png", dpi=180)
+    plt.close(fig)
 
 
 if __name__ == "__main__":

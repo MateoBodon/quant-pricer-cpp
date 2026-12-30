@@ -23,10 +23,10 @@ what the library returns at the point where the slope changes.
 
 The [portfolio engine](../src/portfolio.cpp) shares discount factors,
 normal densities and distribution values across each option's price
-and Greeks. It delegates expiry and zero volatility to the scalar
-functions. For a scenario, it prices each contract again after applying
-the same shock to the starting positions. It can accumulate a portfolio
-total without storing the entire matrix of changes.
+and Greeks. At expiry or when volatility over the remaining term is
+at most 0.0001, it calls the scalar functions. A scenario reprices each
+position after the same shock. The engine can add the changes without
+storing the entire matrix.
 
 The [Python binding](../python/pybind_module.cpp) checks the input
 columns and converts them to C++ vectors before releasing the Python
@@ -34,33 +34,93 @@ interpreter lock for the portfolio calculation. The
 [portfolio guide](product/DERIVATIVES_SYSTEM_HUB.md) gives the array
 shapes, units and storage costs.
 
+### Small price changes near the strike
+
+Round a terminal stock price to 100 before subtracting a strike of
+100 and a small payoff disappears. The same problem occurs when the
+two normal probabilities in the Black–Scholes formula round to the
+same number. A simulation and its reference price can then agree on
+zero even though the option has value.
+
+At equal spot and strike, zero interest and no dividends, a one-year
+call is worth `spot × erf(volatility / √8)`. This expression keeps
+the time value even when a stock move is smaller than the spacing
+between representable prices. The [scalar tests](../tests/test_black_scholes.cpp)
+also move the strike one representable step and compare both calls
+and puts with a high-precision calculation.
+
+The [pricing functions](../src/lognormal.hpp) separate intrinsic value
+from time value near the strike. They integrate the normal density over
+the short interval between the two exercise thresholds. In the tail
+they evaluate the difference of two Mills ratios together to retain
+precision. The [Asian control](../src/asian.cpp) uses the same method
+for a discrete geometric average.
+
 <a name="monte-carlo-architecture"></a>
 
 <a name="barrier-mc-crossing-correction"></a>
 
 ## Simulation and barrier crossings
 
-For a European call the [Monte Carlo engine](../src/mc.cpp) can
-simulate the terminal stock directly. Antithetic sampling averages
-the payoffs from opposite normal draws before updating the running
-statistics. With a single Sobol sequence the points are dependent.
-To assess sampling error across randomized Sobol runs, use independently
-randomized sequences and compare their separate estimates.
+For a European call the [Monte Carlo engine](../src/mc.cpp) integrates
+the rate, dividend yield and variance over their piecewise-constant
+schedules. A step can contain several changes. With equal initial
+spot and strike, comparing a rounded terminal price to the strike
+can lose the payoff at very low volatility. The engine uses the log
+of their ratio to decide exercise and `expm1` near the boundary.
+
+Antithetic sampling averages the payoffs from opposite shocks. An
+input of 1,024 with this option enabled requests 1,024 pairs. Each
+pair contributes one observation. The normal interval uses the
+standard deviation of those observations divided by √1,024.
+A single pair cannot supply a sample variance.
+
+### Sobol points
+
+A Sobol net spreads points across the unit cube. The [direction
+numbers](../LICENSE.sobol) assign a different construction to each
+dimension. A digital shift flips the same selected binary digits at
+every point within a dimension. This keeps point counts balanced in
+the aligned cells of a complete net. Choose a power of two for the
+number of points.
+
+- `sobol` uses one fixed shift. Changing the seed repeats the same
+  price. Use it to reproduce a calculation.
+- `sobol_scrambled` selects a digital shift from the seed. Use
+  distinct positive seeds for repeated runs. Zero selects the default
+  shift. This is a shift only, without further scrambling.
+- For either choice the library reports a stochastic price from one
+  net with unavailable uncertainty (`NaN` in C++ and Python, `null`
+  in JSON). To estimate the error of a mean, divide the standard
+  deviation of the separate prices by the square root of the run
+  count. [The 64-step call](Validation.md#sobol-sampling-and-the-first-path)
+  separates sampling variation from error against a known price.
+
+The [independent check](../tests/check_sobol.py) compares all 64
+coordinates with SciPy. The C++ generator indexes points in binary
+order. The check converts the index to Gray order before comparing.
+Only the upper 52 bits determine the cell. Its midpoint and the
+antithetic complement both lie strictly inside (0, 1).
+
+### Monitoring a barrier
 
 For a continuously monitored barrier, two safe endpoints can conceal
 a crossing. The [barrier engine](../src/mc_barrier.cpp) first checks
-both endpoints. Conditional on both being on the safe side, for
-constant volatility over the step it uses the crossing probability
+both endpoints. If neither touches the barrier `B`, the crossing
+probability still depends on the distance from each stock price
+(`S₀` and `S₁`) to the barrier. For constant volatility `σ` over a
+step of length `Δt`, the engine calculates
 
 ```text
-p = exp(−2 log(B / S₀) log(B / S₁) / (σ² Δt))
+a = log(B / S₀)
+b = log(B / S₁)
+p = exp(−2 a b / (σ² Δt))
 ```
 
-Here `B` is the barrier and `S₀` and `S₁` are the stock prices at the
-ends of the step. The engine compares a uniform draw with `p`. A step
+The engine compares a uniform draw with `p`. A step
 with zero volatility needs only the endpoint check.
 
-For scheduled inputs the engine takes the rate, dividend yield and
+For scheduled inputs the barrier engine takes the rate, dividend yield and
 volatility at each step’s midpoint. Put changes on step boundaries
 to represent the schedule exactly. An option already knocked in at
 inception has the value of a vanilla option with those average rates
@@ -121,22 +181,135 @@ the price is accurate.
 
 The [analytic implementation](../src/heston.cpp) integrates the
 characteristic function for a European call and uses put–call parity
-for a put. Use it for the European reference price. The experimental
-quadratic-exponential simulation has a [variance update error](Results.md)
-that can turn positive draws into zero.
+for a put. The fixed integration grid can reverse the order of
+[short-dated calls at neighboring strikes](Results.md#heston-prices-across-strikes).
+The experimental quadratic-exponential simulation can turn positive
+variance draws into zeros.
 
 The [standalone calibration script](../data/README.md) evaluates a
 different pricing formula. It can return negative call prices even
 before fitting a surface.
 
-## Other simulation and backtest limits
+<a name="other-simulation-and-backtest-limits"></a>
 
-For a fixed-strike Asian call, use arithmetic averaging with the
-geometric control disabled. The observation dates must match the
-control price. With one observation at expiry the arithmetic and
-geometric averages are identical, so a control error can move every
-sample by the same amount and leave the reported uncertainty near zero.
+## Asian calls
 
-The [known issues](../project_state/KNOWN_ISSUES.md) describe the
-unsupported Asian payoffs, the lookback observation grid and errors
-in the exception tests for value at risk.
+With one observation at expiry, a fixed-strike Asian call is a European
+call. This gives a simple check on the price and its standard error.
+
+```sh
+build/quant_cli asian arith fixed \
+  100 100 0 0 .2 1 64 1 17 --json
+```
+
+Spot and strike are both 100. With a year to expiry, 20% volatility
+and no interest or dividends, the call is worth **7.96557**. The
+default control gives that price on every path. Earlier builds returned
+**4.59637** with a standard error near zero. A mistake in the control
+price shifts all the samples together, so increasing the path count
+cannot correct it.
+
+The [Asian engine](../src/asian.cpp) observes the stock at the end of
+each of `n` equal steps, including expiry and excluding the initial
+spot. Set `arith` or `geom` to choose the arithmetic or geometric mean
+`A`. A `fixed` call pays `max(A − K, 0)`. A `float` call pays
+`max(S_T − A, 0)`, where `S_T` is the closing price at expiry. Pass
+zero for the unused strike in the floating case.
+
+For a fixed-strike arithmetic call, the engine subtracts the discounted
+geometric payoff on the same path and adds its analytic price. Each
+log return enters the geometric average once for each fixing still to
+come. The first return contributes to all `n` fixings and the last to
+just one. Under geometric Brownian motion the log of the geometric
+mean relative to spot has the following moments. Here `r` is the
+annual rate, `q` the dividend yield, `σ` the annual volatility and
+`T` the time to expiry in years.
+
+```text
+mean = (r−q−σ²/2) T (n+1) / (2n)
+var  = σ² T (n+1)(2n+1) / (6n²)
+```
+
+The [seven-date check](../tests/test_asian.cpp) computes the variance
+a second way, from the covariance of each pair of observation dates.
+
+Use `--no_cv` to compare the unadjusted price on the same draws. The
+CLI averages antithetic pairs, so `64` requests 64 pairs. One pair
+cannot estimate sampling error. For Sobol points in C++, compare
+independently randomized sequences.
+
+On older builds only the fixed-strike arithmetic payoff with the
+control disabled matches these conventions. Both settings used the
+arithmetic mean and the floating payoff used the initial spot.
+
+## Expected shortfall
+
+Suppose a hundred daily outcomes include one loss of 100 and 99
+flat days. The 99th percentile of loss is zero. The worst 1% of
+the sample consists of the one day that lost 100. That makes 99%
+expected shortfall **100**. Averaging the two worst days would give
+50 and double the intended tail probability.
+
+```python
+import pyquant_pricer as qp
+
+risk = qp.var_cvar_from_pnl([-100.0] + [0.0] * 99, 0.99)
+print(risk.var, risk.cvar)  # 0.0 100.0
+```
+
+For confidence `alpha`, sort losses from smallest to largest. VaR is
+observation `ceil(n × alpha)`, counting from one. Expected shortfall
+averages the worst `n × (1 − alpha)` losses. If the tail spans 1.5
+observations, give the worst loss full weight and the next loss half
+weight, then divide by 1.5. The rule works even when several outcomes
+tie at the threshold. It implements the [quantile integral in
+Acerbi and Tasche, equation 3.3](https://arxiv.org/pdf/cond-mat/0104295#page=7)
+with losses positive and `alpha` measured as confidence.
+
+## VaR coverage
+
+A 95% value-at-risk forecast allows a 5% chance of a loss beyond the
+threshold. Pass `alpha=0.95` to [`kupiec_christoffersen`](../src/risk.cpp).
+Supply at least two consecutive observations in time order, with `1`
+for a breach and `0` otherwise. Confidence must lie strictly between
+zero and one.
+
+Five breaches in 100 forecasts match the target exactly. The Kupiec
+frequency statistic is zero, whether the breaches occur together or
+weeks apart. The Christoffersen independence test compares the chance
+of a breach after a previous breach with the chance after a loss
+within VaR.
+
+For `0010110101` the nine adjacent pairs give these counts.
+
+| Previous outcome | Next loss within VaR | Next loss above VaR |
+| --- | ---: | ---: |
+| Within VaR | 1 | 4 |
+| Above VaR | 3 | 1 |
+
+The breach rates are 4/5 and 1/4. Fitting one common rate gives 5/9.
+Twice the difference in log likelihoods is **2.86260**. The
+[coverage tests](../tests/test_risk.cpp) evaluate both likelihoods
+directly. Frequency uses all observations and independence uses
+adjacent pairs. The combined statistic adds the two.
+
+The chi-square p-values are asymptotic. Sparse transitions can make
+them unreliable. If every pair starts in the same state, the two
+models fit equally well by construction. A zero statistic in that
+case tells you nothing about independence.
+
+Earlier builds treated `alpha` as the breach probability and overcounted
+transitions. Recompute both tests from the original indicators using
+the confidence level. The [rolling normal report](../scripts/report.py)
+uses the previous 250 returns for each forecast. Its default confidence
+is 99%.
+
+## Lookback observations
+
+The [lookback simulation](../src/lookback.cpp) tracks highs and lows at
+inception and at the grid dates. An extreme between dates can go
+unseen. Each paired path now uses the opposite shocks and the same
+drift. The [lookback tests](../tests/test_lookback.cpp) check both
+members of the pair and the ordering of extrema as the same path is
+observed more often. Bridge ordering changes how the grid values are
+drawn. It does not supply the continuous maximum or minimum.

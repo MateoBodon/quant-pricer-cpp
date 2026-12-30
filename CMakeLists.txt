@@ -205,6 +205,12 @@ add_test(
 set_tests_properties(qmc_vs_prng_equal_time_fast PROPERTIES LABELS "FAST")
 
 add_test(
+  NAME benchmark_protocol_fast
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_benchmark_protocol_fast.py
+)
+set_tests_properties(benchmark_protocol_fast PROPERTIES LABELS "FAST")
+
+add_test(
   NAME greeks_reliability_fast
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_greeks_reliability_fast.py
 )
@@ -321,6 +327,12 @@ if(QUANT_ENABLE_PYBIND)
   )
   set_tests_properties(python_portfolio_risk_fast PROPERTIES LABELS "FAST")
   add_test(
+    NAME python_var_report_fast
+    COMMAND ${CMAKE_COMMAND} -E env "PYTHONPATH=$<TARGET_FILE_DIR:pyquant_pricer>" "MPLBACKEND=Agg"
+            ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_var_report_fast.py
+  )
+  set_tests_properties(python_var_report_fast PROPERTIES LABELS "FAST")
+  add_test(
     NAME python_zero_volatility_fast
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_zero_volatility_fast.py
             --module-dir $<TARGET_FILE_DIR:pyquant_pricer>
@@ -344,6 +356,8 @@ install(TARGETS quant_pricer quant_cli
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT cpp
   INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
+
+install(FILES LICENSE LICENSE.sobol DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/quant-pricer COMPONENT cpp)
 
 install(DIRECTORY include/
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}

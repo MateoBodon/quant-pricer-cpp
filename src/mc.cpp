@@ -1,4 +1,5 @@
 #include "quant/mc.hpp"
+#include "mc_inputs.hpp"
 
 #include "quant/math.hpp"
 #include "quant/qmc/brownian_bridge.hpp"
@@ -24,29 +25,21 @@ namespace quant::mc {
 
 namespace {
 
-McStatistic summarize(const quant::stats::Welford& acc) {
-    McStatistic stat{};
-    if (acc.count == 0) {
-        stat.value = 0.0;
-        stat.std_error = 0.0;
-        stat.ci_low = 0.0;
-        stat.ci_high = 0.0;
-        return stat;
+// Integrate every covered interval. At a knot, start with the value to its right.
+// Continue the last value beyond the last end date, as PiecewiseConstant::value does.
+double integrate(const std::optional<PiecewiseConstant>& term, double flat, double a, double b,
+                 bool squared = false) {
+    const auto f = [squared](double value) { return squared ? value * value : value; };
+    if (!term)
+        return f(flat) * (b - a);
+    const auto& times = term->times;
+    auto i = static_cast<std::size_t>(std::upper_bound(times.begin(), times.end(), a) - times.begin());
+    double total = 0;
+    while (i + 1 < times.size() && times[i] < b) {
+        total += f(term->values[i]) * (times[i] - a);
+        a = times[i++];
     }
-    stat.value = acc.mean;
-    const double variance = acc.variance();
-    if (acc.count > 1 && variance >= 0.0) {
-        const double se = std::sqrt(variance / static_cast<double>(acc.count));
-        const double half_width = quant::math::kZ95 * se;
-        stat.std_error = se;
-        stat.ci_low = stat.value - half_width;
-        stat.ci_high = stat.value + half_width;
-    } else {
-        stat.std_error = 0.0;
-        stat.ci_low = stat.value;
-        stat.ci_high = stat.value;
-    }
-    return stat;
+    return total + f(term->values[std::min(i, times.size() - 1)]) * (b - a);
 }
 
 struct GreekAccumulators {
@@ -65,15 +58,49 @@ struct GreekAccumulators {
     }
 };
 
-struct GreeksContext {
-    double spot;
+// Work in present values and compare log moneyness. Near the strike even
+// positive variance can round every terminal price to the strike.
+struct DiscountedCall {
+    double stock;
     double strike;
+    double log_forward;
+
+    bool exercised(double growth) const { return log_forward + growth > 0; }
+
+    double payoff(double growth) const {
+        const double x = log_forward + growth;
+        if (x <= 0)
+            return 0;
+        return x < .5 ? strike * std::expm1(x) : stock * std::exp(growth) - strike;
+    }
+
+    double controlled(double growth) const {
+        // With a unit stock control the random terms cancel on exercise.
+        if (exercised(growth))
+            return std::abs(log_forward) < .5 ? strike * std::expm1(log_forward) : stock - strike;
+        return -stock * std::expm1(growth);
+    }
+};
+
+DiscountedCall discount_call(const McParams& p, double rate, double yield) {
+    const double stock = p.spot * std::exp(-yield);
+    const double strike = p.strike * std::exp(-rate);
+    if (!std::isfinite(stock) || !std::isfinite(strike) || !std::isfinite(rate) || !std::isfinite(yield))
+        throw std::overflow_error("Discounted stock or strike exceeds floating-point range");
+    const double log_ratio = p.strike == 0 ? std::numeric_limits<double>::infinity()
+                             : std::abs(p.spot - p.strike) < 0.5 * p.strike
+                                 ? std::log1p((p.spot - p.strike) / p.strike)
+                                 : std::log(p.spot) - std::log(p.strike);
+    return {stock, strike, log_ratio + (rate - yield)};
+}
+
+struct GreeksContext {
+    DiscountedCall call;
+    double spot;
     double rate;
     double dividend;
     double vol;
-    double time;
     bool antithetic;
-    double discount;
     double drift;
     double sqrt_time;
     double vol_sqrt_time;
@@ -82,61 +109,15 @@ struct GreeksContext {
     quant::rng::Mode rng_mode;
 };
 
-double evolve_terminal(double spot, double rate, double dividend, double vol, double maturity, int steps,
-                       const double* normals, std::vector<double>& increments,
-                       const qmc::BrownianBridge* bridge) {
-    if (steps <= 1) {
-        const double z = normals[0];
-        const double drift = (rate - dividend - 0.5 * vol * vol) * maturity;
-        const double diff = vol * std::sqrt(maturity);
-        return spot * std::exp(drift + diff * z);
-    }
-
-    if (static_cast<std::size_t>(steps) != increments.size()) {
-        increments.assign(steps, 0.0);
-    }
-
-    if (bridge) {
-        bridge->transform(normals, increments.data());
-    } else {
-        const double sqrt_dt = std::sqrt(maturity / static_cast<double>(steps));
-        for (int i = 0; i < steps; ++i) {
-            increments[i] = sqrt_dt * normals[i];
-        }
-    }
-
-    const double dt = maturity / static_cast<double>(steps);
-    const double drift_dt = (rate - dividend - 0.5 * vol * vol) * dt;
-    double logS = std::log(spot);
-    for (int i = 0; i < steps; ++i) {
-        logS += drift_dt + vol * increments[i];
-    }
-    return std::exp(logS);
-}
-
-struct PathInputs {
-    std::vector<double> uniforms;
-    std::vector<double> normals;
-    std::vector<double> normals_antithetic;
-    std::vector<double> increments;
-    std::vector<double> increments_antithetic;
-};
-
 struct WorkerContext {
     const McParams& params;
-    double discount;
-    double cv_expectation;
+    DiscountedCall call;
+    double drift;
     int steps;
     bool use_qmc;
-    bool scrambled;
     bool use_bridge;
     const qmc::SobolSequence* sobol;
-    // Piecewise-constant schedules (if used)
-    bool use_schedule{false};
-    std::vector<double> dt;
-    std::vector<double> drift_step;
-    std::vector<double> sigma;
-    std::vector<double> sqrt_dt;
+    std::vector<double> weights;
 };
 
 quant::stats::Welford simulate_range(std::uint64_t begin, std::uint64_t end, std::uint64_t seed_offset,
@@ -146,103 +127,43 @@ quant::stats::Welford simulate_range(std::uint64_t begin, std::uint64_t end, std
         return acc;
     }
 
-    PathInputs inputs;
-    inputs.normals.resize(ctx.steps);
-    if (ctx.params.antithetic) {
-        inputs.normals_antithetic.resize(ctx.steps);
-    }
-    if (ctx.steps > 1) {
-        inputs.increments.resize(ctx.steps, 0.0);
-        if (ctx.params.antithetic) {
-            inputs.increments_antithetic.resize(ctx.steps, 0.0);
-        }
-    }
-    if (ctx.use_qmc) {
-        inputs.uniforms.resize(ctx.steps);
-    }
+    std::vector<double> normals(ctx.steps);
+    std::vector<double> increments(ctx.use_bridge ? ctx.steps : 0);
+    std::vector<double> uniforms(ctx.use_qmc ? ctx.steps : 0);
 
     std::unique_ptr<qmc::BrownianBridge> bridge;
-    if (!ctx.use_schedule && ctx.use_bridge && ctx.steps > 1) {
+    if (ctx.use_bridge && ctx.steps > 1) {
         bridge = std::make_unique<qmc::BrownianBridge>(ctx.steps, ctx.params.time);
     }
 
     pcg64 rng(seed_offset);
     std::normal_distribution<double> normal(0.0, 1.0);
 
+    const auto sample = [&](double growth) {
+        return ctx.params.control_variate ? ctx.call.controlled(growth) : ctx.call.payoff(growth);
+    };
     for (std::uint64_t idx = begin; idx < end; ++idx) {
-        if (ctx.use_qmc) {
-            ctx.sobol->generate(idx, inputs.uniforms.data());
-            for (int j = 0; j < ctx.steps; ++j) {
-                const double u = std::clamp(inputs.uniforms[j], std::numeric_limits<double>::min(),
-                                            1.0 - std::numeric_limits<double>::epsilon());
-                const double z = quant::math::inverse_normal_cdf(u);
-                inputs.normals[j] = z;
-                if (ctx.params.antithetic) {
-                    inputs.normals_antithetic[j] = -z;
-                }
-            }
-        } else {
-            if (ctx.params.rng == quant::rng::Mode::Counter) {
-                for (int j = 0; j < ctx.steps; ++j) {
-                    const double z =
-                        quant::rng::normal(seed_offset, idx, static_cast<std::uint32_t>(j), 0U, 0U);
-                    inputs.normals[j] = z;
-                    if (ctx.params.antithetic) {
-                        inputs.normals_antithetic[j] = -z;
-                    }
-                }
-            } else {
-                for (int j = 0; j < ctx.steps; ++j) {
-                    const double z = normal(rng);
-                    inputs.normals[j] = z;
-                    if (ctx.params.antithetic) {
-                        inputs.normals_antithetic[j] = -z;
-                    }
-                }
-            }
+        if (ctx.use_qmc)
+            ctx.sobol->generate(idx, uniforms.data());
+        for (int j = 0; j < ctx.steps; ++j) {
+            if (ctx.use_qmc)
+                normals[j] = quant::math::inverse_normal_cdf(uniforms[j]);
+            else if (ctx.params.rng == quant::rng::Mode::Counter)
+                normals[j] = quant::rng::normal(seed_offset, idx, static_cast<std::uint32_t>(j), 0U, 0U);
+            else
+                normals[j] = normal(rng);
         }
+        if (bridge)
+            bridge->transform(normals.data(), increments.data());
+        const auto& shocks = bridge ? increments : normals;
+        double shock = 0;
+        for (int j = 0; j < ctx.steps; ++j)
+            shock += ctx.weights[j] * shocks[j];
 
-        double ST1;
-        if (ctx.use_schedule) {
-            double logS = std::log(ctx.params.spot);
-            for (int i = 0; i < ctx.steps; ++i) {
-                const double z = inputs.normals[i];
-                logS += ctx.drift_step[i] + ctx.sigma[i] * ctx.sqrt_dt[i] * z;
-            }
-            ST1 = std::exp(logS);
-        } else {
-            ST1 = evolve_terminal(ctx.params.spot, ctx.params.rate, ctx.params.dividend, ctx.params.vol,
-                                  ctx.params.time, ctx.steps, inputs.normals.data(), inputs.increments,
-                                  bridge.get());
-        }
-        const double payoff1 = std::max(0.0, ST1 - ctx.params.strike);
-        double sample = ctx.discount * payoff1;
-        double cv_obs = ctx.discount * ST1;
-
-        if (ctx.params.antithetic) {
-            double ST2;
-            if (ctx.use_schedule) {
-                double logS2 = std::log(ctx.params.spot);
-                for (int i = 0; i < ctx.steps; ++i) {
-                    const double z2 = inputs.normals_antithetic[i];
-                    logS2 += ctx.drift_step[i] + ctx.sigma[i] * ctx.sqrt_dt[i] * z2;
-                }
-                ST2 = std::exp(logS2);
-            } else {
-                ST2 = evolve_terminal(ctx.params.spot, ctx.params.rate, ctx.params.dividend, ctx.params.vol,
-                                      ctx.params.time, ctx.steps, inputs.normals_antithetic.data(),
-                                      inputs.increments_antithetic, bridge.get());
-            }
-            const double payoff2 = std::max(0.0, ST2 - ctx.params.strike);
-            sample = 0.5 * (sample + ctx.discount * payoff2);
-            cv_obs = 0.5 * ctx.discount * (ST1 + ST2);
-        }
-
-        if (ctx.params.control_variate) {
-            sample += (ctx.cv_expectation - cv_obs);
-        }
-
-        acc.add(sample);
+        // Both the bridge and the weighted sum are linear. Reflecting the
+        // terminal shock uses exactly the same pair as negating each draw.
+        const double first = sample(ctx.drift + shock);
+        acc.add(ctx.params.antithetic ? .5 * first + .5 * sample(ctx.drift - shock) : first);
     }
 
     return acc;
@@ -258,108 +179,35 @@ GreekAccumulators simulate_greeks_range(std::uint64_t begin, std::uint64_t end, 
     pcg64 rng(seed_offset);
     std::normal_distribution<double> normal(0.0, 1.0);
 
-    const auto gamma_weight = [&](double z) {
-        if (ctx.inv_gamma_denom == 0.0) {
-            return 0.0;
-        }
-        return ((z * z) - 1.0 - ctx.vol_sqrt_time * z) * ctx.inv_gamma_denom;
+    struct Sample {
+        double delta, vega, gamma_lrm, gamma_mixed, theta;
     };
-
-    const double sigma = ctx.vol;
-    const double sqrt_time = ctx.sqrt_time;
-    const double time = ctx.time;
-    const double inv_sigma = (sigma > 0.0) ? 1.0 / sigma : 0.0;
-
+    const auto sensitivities = [&](double z) -> Sample {
+        const double growth = ctx.drift + ctx.vol_sqrt_time * z;
+        if (!ctx.call.exercised(growth))
+            return {};
+        const double terminal = ctx.call.stock * std::exp(growth);
+        const double payoff = ctx.call.payoff(growth);
+        const double delta = terminal / ctx.spot;
+        const double score = z * z - 1.0 - ctx.vol_sqrt_time * z;
+        // Calendar theta is minus the maturity derivative with the draw fixed.
+        // Under positive variance the exercise boundary has probability zero.
+        const double carry = ctx.dividend + 0.5 * ctx.vol * ctx.vol - ctx.vol * z / (2 * ctx.sqrt_time);
+        return {delta, payoff * (score / ctx.vol), payoff * score * ctx.inv_gamma_denom,
+                delta * (ctx.score_coeff * z - 1.0 / ctx.spot),
+                terminal * carry - ctx.rate * ctx.call.strike};
+    };
     for (std::uint64_t idx = begin; idx < end; ++idx) {
         const double z = (ctx.rng_mode == quant::rng::Mode::Counter)
                              ? quant::rng::normal(seed_offset, idx, 0U, 0U, 1U)
                              : normal(rng);
-        const double ST1 = ctx.spot * std::exp(ctx.drift + ctx.vol_sqrt_time * z);
-        const double payoff1 = std::max(0.0, ST1 - ctx.strike);
-        const double priceT1 = ctx.discount * payoff1;
-
-        double delta1 = 0.0;
-        if (payoff1 > 0.0) {
-            delta1 = ctx.discount * (ST1 / ctx.spot);
-        }
-        const double vega_weight = (sigma > 0.0) ? ((z * z - 1.0) * inv_sigma - z * sqrt_time) : 0.0;
-        const double vega1 = ctx.discount * payoff1 * vega_weight;
-        const double gamma_lrm1 = ctx.discount * payoff1 * gamma_weight(z);
-        const double gamma_mixed1 = delta1 * (ctx.score_coeff * z) -
-                                    (payoff1 > 0.0 ? ctx.discount * (ST1 / (ctx.spot * ctx.spot)) : 0.0);
-        double theta_sample;
-        if (time > 0.0) {
-            const double h = std::max(1e-4, 1e-3 * time);
-            const double T_minus = (time > h) ? (time - h) : time;
-            auto price_at_T = [&](double T, double zval) {
-                if (T <= 0.0)
-                    return 0.0;
-                const double disc = std::exp(-ctx.rate * T);
-                const double driftT = (ctx.rate - ctx.dividend - 0.5 * sigma * sigma) * T;
-                const double ST = ctx.spot * std::exp(driftT + sigma * std::sqrt(T) * zval);
-                const double payoff = std::max(0.0, ST - ctx.strike);
-                return disc * payoff;
-            };
-            const double p_curr = priceT1;
-            const double p_minus = (T_minus < time) ? price_at_T(T_minus, z) : priceT1;
-            const double denom = (T_minus < time) ? (time - T_minus) : 1.0;
-            theta_sample = (p_minus - p_curr) / denom;
-        } else {
-            theta_sample = 0.0;
-        }
-
-        double delta_sample = delta1;
-        double vega_sample = vega1;
-        double gamma_lrm_sample = gamma_lrm1;
-        double gamma_mixed_sample = gamma_mixed1;
-
-        if (ctx.antithetic) {
-            const double z2 = -z;
-            const double ST2 = ctx.spot * std::exp(ctx.drift + ctx.vol_sqrt_time * z2);
-            const double payoff2 = std::max(0.0, ST2 - ctx.strike);
-            double delta2 = 0.0;
-            if (payoff2 > 0.0) {
-                delta2 = ctx.discount * (ST2 / ctx.spot);
-            }
-            const double vega_weight2 = (sigma > 0.0) ? ((z2 * z2 - 1.0) * inv_sigma - z2 * sqrt_time) : 0.0;
-            const double vega2 = ctx.discount * payoff2 * vega_weight2;
-            const double gamma_lrm2 = ctx.discount * payoff2 * gamma_weight(z2);
-            const double gamma_mixed2 = delta2 * (ctx.score_coeff * z2) -
-                                        (payoff2 > 0.0 ? ctx.discount * (ST2 / (ctx.spot * ctx.spot)) : 0.0);
-            const double priceT2 = ctx.discount * payoff2;
-            double theta2;
-            if (time > 0.0) {
-                const double h = std::max(1e-4, 1e-3 * time);
-                const double T_minus = (time > h) ? (time - h) : time;
-                auto price_at_T = [&](double T, double zval) {
-                    if (T <= 0.0)
-                        return 0.0;
-                    const double disc = std::exp(-ctx.rate * T);
-                    const double driftT = (ctx.rate - ctx.dividend - 0.5 * sigma * sigma) * T;
-                    const double ST = ctx.spot * std::exp(driftT + sigma * std::sqrt(T) * zval);
-                    const double payoff = std::max(0.0, ST - ctx.strike);
-                    return disc * payoff;
-                };
-                const double p_curr2 = priceT2;
-                const double p_minus2 = (T_minus < time) ? price_at_T(T_minus, z2) : p_curr2;
-                const double denom2 = (T_minus < time) ? (time - T_minus) : 1.0;
-                theta2 = (p_minus2 - p_curr2) / denom2;
-            } else {
-                theta2 = 0.0;
-            }
-
-            delta_sample = 0.5 * (delta1 + delta2);
-            vega_sample = 0.5 * (vega1 + vega2);
-            gamma_lrm_sample = 0.5 * (gamma_lrm1 + gamma_lrm2);
-            gamma_mixed_sample = 0.5 * (gamma_mixed1 + gamma_mixed2);
-            theta_sample = 0.5 * (theta_sample + theta2);
-        }
-
-        accum.delta.add(delta_sample);
-        accum.vega.add(vega_sample);
-        accum.gamma_lrm.add(gamma_lrm_sample);
-        accum.gamma_mixed.add(gamma_mixed_sample);
-        accum.theta.add(theta_sample);
+        const auto first = sensitivities(z);
+        const auto second = ctx.antithetic ? sensitivities(-z) : first;
+        accum.delta.add(.5 * first.delta + .5 * second.delta);
+        accum.vega.add(.5 * first.vega + .5 * second.vega);
+        accum.gamma_lrm.add(.5 * first.gamma_lrm + .5 * second.gamma_lrm);
+        accum.gamma_mixed.add(.5 * first.gamma_mixed + .5 * second.gamma_mixed);
+        accum.theta.add(.5 * first.theta + .5 * second.theta);
     }
 
     return accum;
@@ -368,11 +216,18 @@ GreekAccumulators simulate_greeks_range(std::uint64_t begin, std::uint64_t end, 
 } // namespace
 
 McResult price_european_call(const McParams& p) {
-    if (p.num_paths == 0) {
-        return McResult{McStatistic{0.0, 0.0, 0.0, 0.0}};
-    }
+    int actual_threads = 0;
+    return detail::price_european_call(p, actual_threads);
+}
 
-    const int steps = std::max(1, p.num_steps);
+McResult detail::price_european_call(const McParams& p, int& actual_threads) {
+    actual_threads = 0;
+    detail::validate_inputs(p, p.strike);
+    if (p.time == 0) {
+        const double intrinsic = std::max(0.0, p.spot - p.strike);
+        return McResult{McStatistic{intrinsic, 0.0, intrinsic, intrinsic}};
+    }
+    const int steps = p.num_steps;
     const bool use_qmc = p.qmc != McParams::Qmc::None;
     const bool scrambled = p.qmc == McParams::Qmc::SobolScrambled;
     const bool use_bridge = (p.bridge == McParams::Bridge::BrownianBridge);
@@ -383,67 +238,48 @@ McResult price_european_call(const McParams& p) {
 
     std::unique_ptr<qmc::SobolSequence> sobol;
     if (use_qmc) {
-        sobol = std::make_unique<qmc::SobolSequence>(steps, scrambled, p.seed);
+        sobol = std::make_unique<qmc::SobolSequence>(
+            steps, true, scrambled ? p.seed : qmc::SobolSequence::kDefaultShiftSeed);
     }
 
-    const bool has_schedule =
-        p.rate_schedule.has_value() || p.dividend_schedule.has_value() || p.vol_schedule.has_value();
-
-    double int_rate = p.rate * p.time;
-    double int_div = p.dividend * p.time;
-    double integrated_var = p.vol * p.vol * p.time;
+    const auto call = discount_call(p, integrate(p.rate_schedule, p.rate, 0, p.time),
+                                    integrate(p.dividend_schedule, p.dividend, 0, p.time));
+    const double variance = integrate(p.vol_schedule, p.vol, 0, p.time, true);
+    if (!std::isfinite(variance))
+        throw std::overflow_error("Integrated variance exceeds floating-point range");
+    if (variance == 0) {
+        if (!p.vol_schedule && p.vol > 0)
+            throw std::underflow_error("Integrated variance is below floating-point range");
+        const double payoff = std::max(0.0, call.stock - call.strike);
+        return McResult{McStatistic{payoff, 0.0, payoff, payoff}};
+    }
 
     WorkerContext ctx{.params = p,
-                      .discount = 0.0,
-                      .cv_expectation = 0.0,
+                      .call = call,
+                      .drift = -0.5 * variance,
                       .steps = steps,
                       .use_qmc = use_qmc,
-                      .scrambled = scrambled,
-                      .use_bridge = use_bridge,
-                      .sobol = sobol.get()};
-
-    // If schedules provided, build per-step coefficients on uniform grid over [0,T]
-    if (has_schedule) {
-        ctx.use_schedule = true;
-        ctx.dt.resize(steps);
-        ctx.drift_step.resize(steps);
-        ctx.sigma.resize(steps);
-        ctx.sqrt_dt.resize(steps);
-        int_rate = 0.0;
-        int_div = 0.0;
-        integrated_var = 0.0;
-        for (int i = 0; i < steps; ++i) {
-            const double t0 = (static_cast<double>(i) / steps) * p.time;
-            const double t1 = (static_cast<double>(i + 1) / steps) * p.time;
-            const double dt = t1 - t0;
-            const double r = p.rate_schedule ? p.rate_schedule->value(0.5 * (t0 + t1)) : p.rate;
-            const double q = p.dividend_schedule ? p.dividend_schedule->value(0.5 * (t0 + t1)) : p.dividend;
-            const double sig = p.vol_schedule ? p.vol_schedule->value(0.5 * (t0 + t1)) : p.vol;
-            int_rate += r * dt;
-            int_div += q * dt;
-            integrated_var += sig * sig * dt;
-            ctx.dt[i] = dt;
-            ctx.sqrt_dt[i] = std::sqrt(dt);
-            ctx.sigma[i] = sig;
-            ctx.drift_step[i] = (r - q - 0.5 * sig * sig) * dt;
-        }
-    }
-
-    ctx.discount = std::exp(-int_rate);
-    ctx.cv_expectation = p.spot * std::exp(-int_div);
-
-    if (!ctx.use_schedule) {
-        // Ensure vectors remain empty for the non-schedule path
-        integrated_var = std::max(0.0, integrated_var);
+                      .use_bridge = use_bridge && steps > 1,
+                      .sobol = sobol.get(),
+                      .weights = std::vector<double>(steps)};
+    // Split variance at every knot. Bridge outputs have variance T / steps,
+    // whereas untransformed normals have unit variance.
+    const double scale = ctx.use_bridge ? p.time / steps : 1.0;
+    for (int i = 0; i < steps; ++i) {
+        const double a = p.time * (static_cast<double>(i) / steps);
+        const double b = p.time * (static_cast<double>(i + 1) / steps);
+        ctx.weights[i] = std::sqrt(integrate(p.vol_schedule, p.vol, a, b, true) / scale);
+        if (!std::isfinite(ctx.weights[i]))
+            throw std::overflow_error("Non-finite schedule coefficient");
     }
 
     quant::stats::Welford total;
+    constexpr std::uint64_t stride = 0x9E3779B97F4A7C15ULL;
 
 #ifdef QUANT_HAS_OPENMP
     const std::uint64_t N = p.num_paths;
     const int max_threads = omp_get_max_threads();
     std::vector<quant::stats::Welford> partial(max_threads);
-    const std::uint64_t counter_seed = p.seed ? p.seed : 0x9E3779B97F4A7C15ULL;
 
 #pragma omp parallel
     {
@@ -451,10 +287,9 @@ McResult price_european_call(const McParams& p) {
         const int nthreads = omp_get_num_threads();
         const std::uint64_t begin = (tid * N) / nthreads;
         const std::uint64_t end = ((tid + 1) * N) / nthreads;
-        const std::uint64_t seed_offset =
-            (p.rng == quant::rng::Mode::Counter)
-                ? counter_seed
-                : p.seed + 0x9E3779B97F4A7C15ULL * static_cast<std::uint64_t>(tid + 1);
+        if (tid == 0)
+            actual_threads = nthreads;
+        const auto seed_offset = detail::worker_seed(p, stride, tid, nthreads);
         partial[tid] = simulate_range(begin, end, seed_offset, ctx);
     }
 
@@ -462,68 +297,49 @@ McResult price_european_call(const McParams& p) {
         total.merge(part);
     }
 #else
-    const std::uint64_t seed_offset = (p.rng == quant::rng::Mode::Counter)
-                                          ? (p.seed ? p.seed : 0x9E3779B97F4A7C15ULL)
-                                          : (p.seed ? p.seed : 0x9E3779B97F4A7C15ULL);
+    actual_threads = 1;
+    const auto seed_offset = detail::worker_seed(p, stride, 0, 1);
     total = simulate_range(0, p.num_paths, seed_offset, ctx);
 #endif
 
-    return McResult{summarize(total)};
+    if (!std::isfinite(total.mean))
+        throw std::overflow_error("Non-finite Monte Carlo estimate");
+    if (use_qmc)
+        return McResult{McStatistic::point_estimate(total.mean)};
+    return McResult{detail::summarize(total)};
 }
 
 GreeksResult greeks_european_call(const McParams& p) {
+    int actual_threads = 0;
+    return detail::greeks_european_call(p, actual_threads);
+}
+
+GreeksResult detail::greeks_european_call(const McParams& p, int& actual_threads) {
+    actual_threads = 0;
+    detail::validate_inputs(p, p.strike);
     GreeksResult result{};
-    if (p.num_paths == 0) {
-        return result;
-    }
-
     const double T = p.time;
-    const double sqrt_time = std::sqrt(std::max(T, 0.0));
+    const double sqrt_time = std::sqrt(T);
+    const double int_rate = integrate(p.rate_schedule, p.rate, 0.0, T);
+    const double int_div = integrate(p.dividend_schedule, p.dividend, 0.0, T);
+    const double integrated_var = integrate(p.vol_schedule, p.vol, 0.0, T, true);
+    if (!(integrated_var > 0) || !std::isfinite(integrated_var))
+        throw std::invalid_argument("Monte Carlo Greeks require positive finite integrated variance");
+    const double vol_sqrt_time = std::sqrt(integrated_var);
+    const double score_coeff = 1.0 / (p.spot * vol_sqrt_time);
+    const double inv_gamma_denom = score_coeff * score_coeff;
+    const double sigma_eff = std::sqrt(integrated_var / T);
+    if (!std::isfinite(inv_gamma_denom) || inv_gamma_denom == 0 || !std::isfinite(sigma_eff) ||
+        sigma_eff == 0)
+        throw std::overflow_error("Greek weights exceed floating-point range");
 
-    const bool has_schedule =
-        p.rate_schedule.has_value() || p.dividend_schedule.has_value() || p.vol_schedule.has_value();
-
-    double int_rate = p.rate * T;
-    double int_div = p.dividend * T;
-    double integrated_var = p.vol * p.vol * T;
-
-    if (has_schedule) {
-        const int steps = std::max(1, p.num_steps);
-        int_rate = 0.0;
-        int_div = 0.0;
-        integrated_var = 0.0;
-        for (int i = 0; i < steps; ++i) {
-            const double t0 = (static_cast<double>(i) / steps) * T;
-            const double t1 = (static_cast<double>(i + 1) / steps) * T;
-            const double dt = t1 - t0;
-            const double r = p.rate_schedule ? p.rate_schedule->value(0.5 * (t0 + t1)) : p.rate;
-            const double q = p.dividend_schedule ? p.dividend_schedule->value(0.5 * (t0 + t1)) : p.dividend;
-            const double sig = p.vol_schedule ? p.vol_schedule->value(0.5 * (t0 + t1)) : p.vol;
-            int_rate += r * dt;
-            int_div += q * dt;
-            integrated_var += sig * sig * dt;
-        }
-    }
-
-    const double discount = std::exp(-int_rate);
-    const double vol_sqrt_time = (integrated_var > 0.0) ? std::sqrt(integrated_var) : 0.0;
-    const double drift = int_rate - int_div - 0.5 * integrated_var;
-    const double inv_gamma_denom = (integrated_var > 0.0) ? 1.0 / (p.spot * p.spot * integrated_var) : 0.0;
-    const double score_coeff = (vol_sqrt_time > 0.0) ? 1.0 / (p.spot * vol_sqrt_time) : 0.0;
-
-    const double rate_eff = (T > 0.0) ? int_rate / T : p.rate;
-    const double div_eff = (T > 0.0) ? int_div / T : p.dividend;
-    const double sigma_eff = (T > 0.0 && integrated_var > 0.0) ? std::sqrt(integrated_var / T) : 0.0;
-
-    GreeksContext ctx{.spot = p.spot,
-                      .strike = p.strike,
-                      .rate = rate_eff,
-                      .dividend = div_eff,
+    GreeksContext ctx{.call = discount_call(p, int_rate, int_div),
+                      .spot = p.spot,
+                      .rate = int_rate / T,
+                      .dividend = int_div / T,
                       .vol = sigma_eff,
-                      .time = T,
                       .antithetic = p.antithetic,
-                      .discount = discount,
-                      .drift = drift,
+                      .drift = -0.5 * integrated_var,
                       .sqrt_time = sqrt_time,
                       .vol_sqrt_time = vol_sqrt_time,
                       .inv_gamma_denom = inv_gamma_denom,
@@ -531,12 +347,12 @@ GreeksResult greeks_european_call(const McParams& p) {
                       .rng_mode = p.rng};
 
     GreekAccumulators totals;
+    constexpr std::uint64_t stride = 0x517cc1b727220a95ULL;
 
 #ifdef QUANT_HAS_OPENMP
     const std::uint64_t N = p.num_paths;
     const int max_threads = omp_get_max_threads();
     std::vector<GreekAccumulators> partial(max_threads);
-    const std::uint64_t counter_seed = p.seed ? p.seed : 0x517cc1b727220a95ULL;
 
 #pragma omp parallel
     {
@@ -544,10 +360,9 @@ GreeksResult greeks_european_call(const McParams& p) {
         const int nthreads = omp_get_num_threads();
         const std::uint64_t begin = (tid * N) / nthreads;
         const std::uint64_t end = ((tid + 1) * N) / nthreads;
-        const std::uint64_t seed_offset =
-            (p.rng == quant::rng::Mode::Counter)
-                ? counter_seed
-                : p.seed + 0x517cc1b727220a95ULL * static_cast<std::uint64_t>(tid + 1);
+        if (tid == 0)
+            actual_threads = nthreads;
+        const auto seed_offset = detail::worker_seed(p, stride, tid, nthreads);
         partial[tid] = simulate_greeks_range(begin, end, seed_offset, ctx);
     }
 
@@ -555,17 +370,16 @@ GreeksResult greeks_european_call(const McParams& p) {
         totals.merge(part);
     }
 #else
-    const std::uint64_t seed_offset = (p.rng == quant::rng::Mode::Counter)
-                                          ? (p.seed ? p.seed : 0x517cc1b727220a95ULL)
-                                          : (p.seed ? p.seed : 0x517cc1b727220a95ULL);
+    actual_threads = 1;
+    const auto seed_offset = detail::worker_seed(p, stride, 0, 1);
     totals = simulate_greeks_range(0, p.num_paths, seed_offset, ctx);
 #endif
 
-    result.delta = summarize(totals.delta);
-    result.vega = summarize(totals.vega);
-    result.gamma_lrm = summarize(totals.gamma_lrm);
-    result.gamma_mixed = summarize(totals.gamma_mixed);
-    result.theta = summarize(totals.theta);
+    result.delta = detail::summarize(totals.delta);
+    result.vega = detail::summarize(totals.vega);
+    result.gamma_lrm = detail::summarize(totals.gamma_lrm);
+    result.gamma_mixed = detail::summarize(totals.gamma_mixed);
+    result.theta = detail::summarize(totals.theta);
     return result;
 }
 

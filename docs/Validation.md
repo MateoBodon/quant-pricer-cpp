@@ -94,12 +94,19 @@ in JSON. Python calls the same estimate `gamma_mixed`. The
 [estimator notes](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/Greeks.md)
 give the formulas and time conventions.
 
+The normal intervals rely on a representative sample. A zero sample
+variance can mean that no path exercised. For example, set strike 150
+and spot 100, volatility 20%, maturity one year and both rates to zero.
+With the stock control off, 16 antithetic pairs at counter seed 17
+all expire worthless. The price and standard error both read zero,
+though the analytic call is worth 0.192475.
+
 ## Related native tests
 
 After [building the native tests](../README.md), run
 
 ```sh
-build/unit_tests --gtest_filter='PDE.*:Barrier.*:BarrierMC.*'
+build/unit_tests --gtest_filter='PDE.*:Barrier.*:BarrierMC.*:MonteCarloFast.*'
 ```
 
 The [finite-difference tests](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/tests/test_pde.cpp)
@@ -124,7 +131,8 @@ paths that survived. The survivors' terminal prices have a different
 distribution. On each survivor the adjusted payoff was
 
 ```text
-max(S_T − 100, 0) + 100 − S_T = max(100 − S_T, 0)
+  max(S_T − 100, 0) + 100 − S_T
+= max(100 − S_T, 0)
 ```
 
 That is the payoff of a down-and-out **put**. The analytic prices
@@ -205,3 +213,79 @@ The [barrier tests](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/tes
 also vary dividends and volatility on a two-year knock-in. The
 simulation uses the schedule at each step’s midpoint and settles
 later knock-out rebates at the end of the crossing step.
+
+<a name="sobol-sampling-and-the-first-path"></a>
+
+## Sobol sampling and the first path
+
+A one-year call on a stock worth 100 cannot be worth 6,927. Yet
+that was the [earlier engine’s estimate](https://github.com/MateoBodon/quant-pricer-cpp/blob/99dd95b03d0c2062fcb86e4217ca16709b139a8e/src/mc.cpp)
+at strike 100, with 20% volatility, no dividends and zero interest.
+Almost the entire price came from the first pair of paths.
+
+Reproduce the calculation on the current build with the stock control
+off. The last two positional arguments select forward time order and
+64 steps.
+
+```sh
+build/quant_cli mc 100 100 0 0 .2 1 \
+    4096 17 1 sobol none 64 --no_cv --json
+```
+
+The corrected estimate is **7.98206**. Black–Scholes gives **7.96557**.
+One Sobol run gives a price without a standard error. Its points depend
+on one another, so the JSON uncertainty fields are `null`.
+
+### The first pair
+
+The [old sequence](https://github.com/MateoBodon/quant-pricer-cpp/blob/99dd95b03d0c2062fcb86e4217ca16709b139a8e/src/qmc/sobol.cpp)
+started at the corner of the unit cube. The generator mapped every
+coordinate of that point to 2⁻⁵⁴. Converting each coordinate to a
+normal draw produced the same shock, about −8.29, on all 64 dates.
+The antithetic path took the opposite shock every time.
+
+Each step contributes 0.2 / √64 times its shock to the log return.
+Together the 64 shocks on the rising path add about 13.27. The
+falling path expires worthless. After discounting at zero and averaging
+all 8,192 payoffs, that first pair alone contributes **6,919.04**.
+
+A separate error duplicated the first two coordinates. Split the
+unit square into quarters. The [first 4,096 points](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/tests/test_mc.cpp)
+previously landed in just two quarters. With the
+[Joe–Kuo directions](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/LICENSE.sobol)
+each quarter gets 1,024 points. A fixed digital shift moves the
+starting point away from the common corner without discarding a point.
+
+### The order of the draws
+
+For this call, only the stock at expiry matters. In forward order all
+64 draws contribute to that value. A Brownian bridge samples the
+endpoint first and uses the other draws to fill in the intervening
+dates. Under constant volatility they cannot change the endpoint.
+That makes this particular comparison favorable to the bridge.
+
+```sh
+python -IB python/examples/sobol_call.py
+```
+
+The [example](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/python/examples/sobol_call.py)
+uses seeds 1 through 16 and 4,096 antithetic pairs per seed.
+Each cell gives the root mean square error of the 16 estimates
+relative to the analytic price, in price units.
+
+| Sampling | Forward | Bridge |
+| --- | ---: | ---: |
+| Pseudorandom | 0.13430 | 0.14220 |
+| Shifted Sobol | 0.03543 | 0.00161 |
+
+The program also prints the mean of the 16 prices and the standard
+error of that mean. With a bridge and independent shifts the mean
+was 7.96598 with standard error 0.00040. Switching to a bridge
+reduced the error for Sobol sampling. It gave no such improvement
+for the pseudorandom draws.
+
+Pass `--json` to inspect every estimate. For each seed we also priced
+the option in one step using the same first draw. All 32 bridge
+prices agreed with the corresponding one-step prices to 11 decimal
+places. A barrier can be crossed between those endpoints, so the
+same reduction to one draw would lose information.

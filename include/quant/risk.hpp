@@ -1,49 +1,52 @@
-/// Loss quantiles, expected shortfall and experimental exception statistics.
+/// Loss quantiles, expected shortfall and VaR coverage tests.
 #pragma once
 
 #include <vector>
 
 namespace quant::risk {
 
-/// Loss at the selected quantile and average loss up to that entry in sorted P&L.
+/// Loss at the selected quantile and mean loss over the worst 1 − alpha fraction.
 struct VarEs {
     double var;
     double cvar;
 };
 
-/// Supply finite P&L samples and confidence strictly between zero and one.
-/// The index is floor((1 − alpha) times the sample count), starting from zero.
-/// The caller must ensure the index lies inside the sample. Empty input returns zeros.
+/// Supply a nonempty sample of finite P&L and confidence strictly between zero and one.
+/// Sort P&L in ascending order. Choose index n − ceil(n × alpha) counting from zero.
+/// Expected shortfall averages precisely n × (1 − alpha) observations, giving the last
+/// loss fractional weight if needed. Invalid inputs throw std::invalid_argument.
 VarEs var_cvar_from_pnl(const std::vector<double>& pnl, double alpha);
 
 /// Simulate horizon P&L for one position under geometric Brownian motion.
-/// Positive quantity denotes a long position.
+/// Positive quantity denotes a long position. All risk simulations require finite inputs,
+/// a positive count, nonnegative volatility and horizon, and confidence in (0,1).
 VarEs var_cvar_gbm(double spot, double mu, double sigma, double horizon_years, double position,
                    unsigned long num_sims, unsigned long seed, double alpha);
 
 /// Simulate portfolio losses from correlated normal draws. Supply one drift,
-/// volatility and weight per asset and a row-major correlation matrix.
+/// volatility and weight per asset and a row-major, symmetric positive semidefinite correlation matrix.
 VarEs var_cvar_portfolio(const std::vector<double>& mu, const std::vector<double>& sigma,
                          const std::vector<double>& corr, const std::vector<double>& weights,
                          double horizon_years, unsigned long num_sims, unsigned long seed, double alpha);
 
-/// Experimental exception counts and likelihood ratios. See kupiec_christoffersen for limitations.
+/// Exception counts, likelihood ratios and asymptotic chi-square p-values.
 struct BacktestStats {
-    double alpha;    // Input passed to the exception likelihood.
-    unsigned long T; // total trials
-    unsigned long N; // number of exceptions
-    double lr_pof;   // Kupiec POF LR statistic (df=1)
-    double p_pof;    // p-value for POF
-    double lr_ind;   // Christoffersen independence LR (df=1)
-    double p_ind;    // p-value for independence
-    double lr_cc;    // Combined conditional coverage LR (df=2)
-    double p_cc;     // p-value for combined
+    double alpha;    ///< VaR confidence level.
+    unsigned long T; ///< Number of forecasts.
+    unsigned long N; ///< Number of breaches.
+    double lr_pof;   ///< Kupiec frequency statistic, with one degree of freedom.
+    double p_pof;    ///< Frequency p-value.
+    double lr_ind;   ///< Christoffersen independence statistic, with one degree of freedom.
+    double p_ind;    ///< Independence p-value.
+    double lr_cc;    ///< Combined coverage statistic, with two degrees of freedom.
+    double p_cc;     ///< Combined p-value.
 };
 
-/// Experimental exception statistics. The frequency calculation currently treats alpha
-/// as an exception probability, unlike the VaR functions. The independence likelihood
-/// miscounts transitions and can return a negative likelihood ratio statistic.
-/// Do not use the reported tests to assess coverage.
+/// Supply at least two ordered indicators (1 for a VaR breach, 0 otherwise).
+/// The confidence level alpha must lie in (0, 1). The expected breach rate is 1 - alpha.
+/// Frequency uses all T indicators. Independence uses T - 1 adjacent pairs.
+/// The combined statistic adds the two. Sparse transitions limit inference.
+/// If every pair starts with the same indicator, the independence statistic is zero.
 BacktestStats kupiec_christoffersen(const std::vector<int>& exceptions, double alpha);
 
 /// Simulate linear P&L with Student t shocks. Degrees of freedom must exceed two.

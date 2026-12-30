@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List
@@ -16,64 +17,28 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from manifest_utils import update_run
+from benchmark_protocol import (
+    METHODS,
+    PROTOCOL,
+    SOURCE,
+    STEPS,
+    digest,
+    milliseconds,
+    parse_mc,
+    positive,
+)
+from manifest_utils import describe_inputs, update_run
 
 
 def load_benchmarks(path: Path) -> List[Dict[str, Any]]:
-    data = json.loads(path.read_text())
-    return data.get("benchmarks", [])
+    def unique(items):
+        out = dict(items)
+        if len(out) != len(items):
+            raise ValueError(f"Duplicate field in {path}. Rebuild both benchmarks.")
+        return out
 
-
-def parse_mc(
-    benches: List[Dict[str, Any]]
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    throughput_rows: List[Dict[str, Any]] = []
-    rmse_rows: List[Dict[str, Any]] = []
-    equal_rows: List[Dict[str, Any]] = []
-    for bench in benches:
-        name: str = bench["name"]
-        real_time_ms = float(bench.get("real_time", 0.0)) / 1e6
-        if name.startswith("BM_MC_PathsPerSecond"):
-            _, threads_str = name.split("/")
-            throughput_rows.append(
-                {
-                    "threads": int(threads_str),
-                    "paths_per_sec": float(bench.get("paths/s", 0.0)),
-                }
-            )
-        elif "Rmse_PRNG" in name:
-            rmse_rows.append(
-                {"method": "PRNG", "std_error": float(bench.get("std_error", 0.0))}
-            )
-        elif "Rmse_QMC" in name:
-            rmse_rows.append(
-                {"method": "QMC", "std_error": float(bench.get("std_error", 0.0))}
-            )
-        elif name.startswith("BM_MC_EqualTime"):
-            parts = name.split("/")
-            if len(parts) == 3:
-                equal_rows.append(
-                    {
-                        "payoff": parts[1],
-                        "method": parts[2],
-                        "std_error": float(bench.get("std_error", 0.0)),
-                        "real_time_ms": real_time_ms,
-                    }
-                )
-    throughput_df = pd.DataFrame(throughput_rows).sort_values("threads")
-    if not throughput_df.empty:
-        base = max(float(throughput_df["paths_per_sec"].iloc[0]), 1e-9)
-        throughput_df["speedup"] = throughput_df["paths_per_sec"] / base
-        throughput_df["efficiency"] = (
-            throughput_df["speedup"] / throughput_df["threads"]
-        )
-    rmse_df = pd.DataFrame(rmse_rows)
-    equal_df = pd.DataFrame(equal_rows)
-    if not equal_df.empty:
-        equal_df["time_scaled_error"] = equal_df["std_error"] * np.sqrt(
-            equal_df["real_time_ms"].clip(lower=1e-9)
-        )
-    return throughput_df, rmse_df, equal_df
+    data = json.loads(path.read_text(), object_pairs_hook=unique)
+    return data["benchmarks"]
 
 
 def parse_pde(
@@ -82,191 +47,242 @@ def parse_pde(
     wall_rows: List[Dict[str, Any]] = []
     psor_rows: List[Dict[str, Any]] = []
     order_rows: List[Dict[str, Any]] = []
+    names = set()
     for bench in benches:
-        name: str = bench["name"]
-        real_time_ms = float(bench.get("real_time", 0.0)) / 1e6
-        if name.startswith("BM_PDE_WallTime"):
-            _, m_str, _ = name.split("/")
+        name = bench["name"]
+        if name in names:
+            raise ValueError(f"Repeated PDE result {name}")
+        names.add(name)
+        elapsed = milliseconds(bench)
+        kind, *grid = name.split("/")
+        if kind == "BM_PDE_WallTime":
+            m, t = map(int, grid)
             wall_rows.append(
                 {
-                    "space_nodes": int(m_str),
-                    "real_time_ms": float(bench.get("real_time", 0.0)) / 1e6,
-                    "price": float(bench.get("price", 0.0)),
+                    "space_nodes": m,
+                    "time_steps": t,
+                    "real_time_ms": elapsed,
+                    "price": positive(bench, "price"),
                 }
             )
-        elif name.startswith("BM_PSOR_Iterations"):
-            _, omega_str = name.split("/")
+        elif kind == "BM_PSOR_Iterations":
+            (omega,) = grid
             psor_rows.append(
                 {
-                    "omega": int(omega_str) / 100.0,
-                    "iterations": float(bench.get("iterations", 0.0)),
-                    "residual": float(bench.get("residual", 0.0)),
+                    "omega": int(omega) / 100,
+                    "iterations": positive(bench, "psor_iterations"),
+                    "residual": positive(bench, "residual"),
                 }
             )
-        elif name.startswith("BM_PDE_OrderSlope"):
-            _, m_str, _ = name.split("/")
+        elif kind == "BM_PDE_OrderSlope":
+            m, t = map(int, grid)
             order_rows.append(
                 {
-                    "space_nodes": int(m_str),
-                    "real_time_ms": real_time_ms,
-                    "abs_error": float(bench.get("abs_error", 0.0)),
+                    "space_nodes": m,
+                    "time_steps": t,
+                    "real_time_ms": elapsed,
+                    "abs_error": positive(bench, "abs_error"),
                 }
             )
+        else:
+            raise ValueError(f"Unknown PDE benchmark {name}")
+    expected = {f"BM_PDE_WallTime/{n+1}/{n}" for n in (100, 200, 320)}
+    expected.update(f"BM_PDE_OrderSlope/{n+1}/{n}" for n in (100, 160, 200, 320))
+    expected.update(f"BM_PSOR_Iterations/{w}" for w in range(110, 191, 20))
+    if names != expected:
+        raise ValueError(f"Unexpected PDE grid. Check {sorted(names ^ expected)}")
     wall_df = pd.DataFrame(wall_rows).sort_values("space_nodes")
     psor_df = pd.DataFrame(psor_rows).sort_values("omega")
     order_df = pd.DataFrame(order_rows).sort_values("space_nodes")
+    # Both native loops price the same European call. A timing for a
+    # different or impossible price cannot support a performance comparison.
+    ref = 100 * math.exp(-0.01) * 0.5 * (
+        1 + math.erf(0.2 / math.sqrt(2))
+    ) - 50 * math.exp(-0.03)
+    lower = 100 * (math.exp(-0.01) - math.exp(-0.03))
+    errors = order_df.set_index("space_nodes")["abs_error"]
+    for row in wall_df.itertuples():
+        if not lower <= row.price <= 100 * math.exp(-0.01) or not math.isclose(
+            abs(ref - row.price), errors[row.space_nodes], abs_tol=1e-11
+        ):
+            raise ValueError(
+                f"Price and convergence runs disagree at {row.space_nodes} nodes"
+            )
+    if (psor_df["residual"] > 1e-8).any():
+        raise ValueError("PSOR residual exceeds the requested tolerance")
     return wall_df, psor_df, order_df
 
 
+INK = "#162e43"
+BLUE = "#1462a5"
+TEAL = "#007163"
+
+
 def plot_throughput(df: pd.DataFrame, out_path: Path) -> None:
-    fig, ax = plt.subplots(figsize=(5.5, 3.3))
-    ax.plot(
-        df["threads"],
-        df["paths_per_sec"] / 1e6,
-        marker="o",
-        color="#1f77b4",
-        label="Measured",
+    fig, ax = plt.subplots(figsize=(6.4, 3.5), layout="constrained")
+    x = df["threads"].to_numpy()
+    y = df["pairs_per_sec"].to_numpy() / 1e6
+    ax.plot(x, y, "o-", color=BLUE, lw=2)
+    ax.plot(x, x * y[0], "--", color="#677783", label="Linear scaling")
+    ax.set_xticks(x)
+    ax.set_ylim(bottom=0)
+    ax.set_xlabel("OpenMP threads")
+    ax.set_ylabel("Million antithetic pairs per second")
+    ax.set_title(
+        "Throughput for a one-step European call", loc="left", color=INK, weight="bold"
     )
-    if not df.empty:
-        base_threads = float(df["threads"].iloc[0])
-        base_val = float(df["paths_per_sec"].iloc[0]) / 1e6
-        ideal = base_val * (df["threads"] / base_threads)
-        ax.plot(
-            df["threads"], ideal, linestyle="--", color="#949494", label="Ideal linear"
-        )
-    ax.set_xlabel("Threads")
-    ax.set_ylabel("Paths / sec (millions)")
-    ax.set_title("Monte Carlo Throughput (OpenMP)")
-    ax.grid(True, linestyle=":", alpha=0.5)
-    ax.legend()
-    if "speedup" in df.columns:
-        for _, row in df.iterrows():
-            ax.text(
-                row["threads"],
-                row["paths_per_sec"] / 1e6,
-                f"{row['speedup']:.1f}×",
-                ha="center",
-                va="bottom",
-                fontsize=8,
-            )
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=200)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(frameon=False)
+    fig.savefig(out_path, dpi=180)
     plt.close(fig)
 
 
-def plot_rmse(df: pd.DataFrame, out_path: Path) -> None:
-    fig, ax = plt.subplots(figsize=(4.0, 3.0))
-    ax.bar(df["method"], df["std_error"], color=["#d62728", "#2ca02c"])
-    ax.set_ylabel("Std error")
-    ax.set_title("MC RMSE (PRNG vs QMC)")
-    ax.grid(True, axis="y", linestyle=":", alpha=0.4)
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=200)
-    plt.close(fig)
-
-
-def plot_equal_time(df: pd.DataFrame, out_path: Path) -> None:
-    if df.empty:
-        return
-    payoffs = sorted(df["payoff"].unique())
-    fig, axes = plt.subplots(
-        1, len(payoffs), figsize=(6.0 * len(payoffs), 3.5), squeeze=False
+def plot_replicates(df: pd.DataFrame, out_path: Path) -> None:
+    # Compare methods within each contract. The numeric labels and zero
+    # baseline avoid treating the three very different payoffs as one race.
+    fig, axes = plt.subplots(3, 2, figsize=(8.2, 5.4))
+    fig.subplots_adjust(
+        left=0.285, right=0.98, top=0.79, bottom=0.155, hspace=0.45, wspace=0.18
     )
-    colors = {"PRNG": "#d62728", "QMC": "#2ca02c"}
-    for ax, payoff in zip(axes[0], payoffs):
-        subset = df[df["payoff"] == payoff].set_index("method").reindex(["PRNG", "QMC"])
-        metric = (
-            "time_scaled_error"
-            if "time_scaled_error" in subset.columns
-            else "std_error"
+    fig.text(
+        0.03,
+        0.94,
+        "Precision and time at the same sample size",
+        color=INK,
+        weight="bold",
+        size=15,
+    )
+    fig.text(
+        0.03,
+        0.885,
+        "Each price averages 16 runs of 4,096 antithetic pairs on one thread.",
+        color=INK,
+        size=11,
+    )
+    labels = {
+        "European": "European call",
+        "Asian": "Asian call",
+        "Barrier": "Knock-out call",
+    }
+    cols = [
+        ("std_error", "SE of mean price"),
+        ("real_time_ms", "Time for 16 runs (ms)"),
+    ]
+    for i, payoff in enumerate(STEPS):
+        block = df.loc[df.payoff == payoff].set_index("method").loc[list(METHODS)]
+        left = axes[i, 0]
+        left.text(
+            -0.81,
+            1.02,
+            labels[payoff],
+            transform=left.transAxes,
+            weight="bold",
+            color=INK,
+            size=11,
         )
-        values = subset[metric]
-        bars = ax.bar(
-            values.index,
-            values.fillna(0.0),
-            color=[colors.get(m, "#1f77b4") for m in values.index],
-        )
-        improvement_text = ""
-        if (
-            "PRNG" in subset.index
-            and "QMC" in subset.index
-            and subset[metric].notna().all()
-        ):
-            prng = float(subset.at["PRNG", metric])
-            qmc = float(subset.at["QMC", metric])
-            if prng > 0:
-                improvement = 100.0 * (1.0 - qmc / prng)
-                improvement_text = f" (QMC {improvement:+.1f}% better @ equal time)"
-        ax.set_title(f"{payoff}{improvement_text}")
-        ax.set_ylabel("σ · √ms" if ax is axes[0][0] else "")
-        ax.grid(True, axis="y", linestyle=":", alpha=0.4)
-        for method, bar in zip(values.index, bars):
-            runtime = subset.at[method, "real_time_ms"]
-            sigma = subset.at[method, "std_error"]
-            ax.text(
-                bar.get_x() + bar.get_width() / 2.0,
-                bar.get_height(),
-                f"{sigma:.3e} σ\n{runtime:.0f} ms",
-                ha="center",
-                va="bottom",
-                fontsize=8,
+        for j, (key, title) in enumerate(cols):
+            ax = axes[i, j]
+            if not i:
+                ax.set_title(
+                    title, loc="left", size=11, weight="bold", color=INK, pad=12
+                )
+            values = block[key].to_numpy()
+            ax.barh([1, 0], values, color=[BLUE, TEAL], height=0.54)
+            ax.set_ylim(-0.5, 1.5)
+            ax.set_xlim(0, values.max() * 1.53)
+            ax.set_yticks(
+                [1, 0],
+                ["Pseudorandom", "Shifted Sobol"] if not j else ["", ""],
+                color=INK,
             )
-    axes[0][0].set_ylabel("Time-scaled RMSE (σ·√ms)")
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=200)
+            ax.set_xticks([])
+            ax.tick_params(length=0, pad=8)
+            ax.spines[:].set_visible(False)
+            for position, value in zip([1, 0], values):
+                ax.annotate(
+                    f"{value:.3g}",
+                    (value, position),
+                    xytext=(5, 0),
+                    textcoords="offset points",
+                    va="center",
+                    color=INK,
+                    size=10,
+                )
+    fig.text(
+        0.03,
+        0.065,
+        "Compare the two bars in each cell. Scales vary by contract. The error measures variation across runs.",
+        size=9.6,
+        color=INK,
+    )
+    fig.savefig(out_path, dpi=180)
     plt.close(fig)
+
+
+def _solver_plot(title: str, x_label: str, y_label: str):
+    fig, ax = plt.subplots(figsize=(6.4, 3.65), layout="constrained")
+    ax.set_title(title, loc="left", weight="bold", color=INK, pad=12)
+    ax.set_xlabel(x_label)
+    ax.set_ylabel(y_label)
+    ax.grid(axis="y", color="#dae2e8", linewidth=0.7)
+    ax.spines[["top", "right"]].set_visible(False)
+    return fig, ax
 
 
 def plot_walltime(df: pd.DataFrame, out_path: Path) -> None:
-    fig, ax = plt.subplots(figsize=(5.0, 3.0))
-    ax.plot(df["space_nodes"], df["real_time_ms"], marker="o", color="#9467bd")
-    ax.set_xlabel("Spatial nodes")
-    ax.set_ylabel("Wall time (ms)")
-    ax.set_title("PDE Wall Time vs Grid Size")
-    ax.grid(True, linestyle=":", alpha=0.5)
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=200)
+    fig, ax = _solver_plot(
+        "Time to price a European call",
+        "Spatial nodes × time steps",
+        "Elapsed time (ms)",
+    )
+    ax.plot(df["space_nodes"], df["real_time_ms"], "o-", color=BLUE, lw=2)
+    ax.set_xticks(
+        df["space_nodes"],
+        [f"{r.space_nodes} × {r.time_steps}" for r in df.itertuples()],
+    )
+    ax.set_ylim(bottom=0)
+    fig.savefig(out_path, dpi=180)
     plt.close(fig)
 
 
 def plot_psor(df: pd.DataFrame, out_path: Path) -> None:
-    fig, ax = plt.subplots(figsize=(5.0, 3.0))
-    ax.plot(df["omega"], df["iterations"], marker="o", color="#8c564b")
-    ax.set_xlabel("ω (relaxation)")
-    ax.set_ylabel("Iterations")
-    ax.set_title("PSOR Iterations vs ω")
-    ax.grid(True, linestyle=":", alpha=0.5)
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=200)
+    fig, ax = _solver_plot(
+        "Convergence of the American put solver",
+        "Relaxation factor (ω)",
+        "Total PSOR iterations",
+    )
+    ax.plot(df["omega"], df["iterations"], "o-", color=TEAL, lw=2)
+    ax.set_xticks(df["omega"])
+    ax.set_ylim(bottom=0)
+    ax.yaxis.set_major_formatter("{x:,.0f}")
+    fig.savefig(out_path, dpi=180)
     plt.close(fig)
 
 
 def plot_order(df: pd.DataFrame, out_path: Path) -> None:
-    if df.empty:
-        return
-    fig, ax = plt.subplots(figsize=(5.0, 3.3))
+    fig, ax = _solver_plot(
+        "Price error as the grid is refined",
+        "Spatial nodes (log scale)",
+        "Absolute price error (log scale)",
+    )
     x = df["space_nodes"].to_numpy(dtype=float)
     y = df["abs_error"].to_numpy(dtype=float)
-    ax.loglog(x, y, marker="o", color="#ff7f0e", label="Measured")
-    if len(x) >= 2:
-        slope, intercept = np.polyfit(np.log(x), np.log(y), 1)
-        ref = y[0] * (x / x[0]) ** -2
-        ax.loglog(x, ref, linestyle="--", color="#7f7f7f", label="-2 slope ref")
-        ax.text(
-            x[-1],
-            y[-1],
-            f"slope={slope:.2f}",
-            fontsize=8,
-            ha="right",
-            va="bottom",
-        )
-    ax.set_xlabel("Spatial nodes")
-    ax.set_ylabel("Abs error")
-    ax.set_title("PDE convergence (log-log)")
-    ax.grid(True, which="both", linestyle=":", alpha=0.5)
-    ax.legend()
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=200)
+    slope = np.polyfit(np.log(x), np.log(y), 1)[0]
+    ax.loglog(
+        x, y, "o-", color=BLUE, lw=2, label=f"European call, fitted slope {slope:.2f}"
+    )
+    ax.loglog(
+        x,
+        y[0] * (x / x[0]) ** -2,
+        "--",
+        color="#586a7a",
+        label="Second-order reference",
+    )
+    ax.set_xticks(x, [str(int(v)) for v in x])
+    ax.set_yticks([0.0005, 0.001, 0.002, 0.004], ["0.0005", "0.001", "0.002", "0.004"])
+    ax.minorticks_off()
+    ax.legend(loc="upper right", frameon=False, fontsize=9)
+    fig.savefig(out_path, dpi=180)
     plt.close(fig)
 
 
@@ -283,55 +299,52 @@ def main() -> None:
     mc_json = Path(args.mc_json)
     pde_json = Path(args.pde_json)
 
-    throughput_df, rmse_df, equal_df = parse_mc(load_benchmarks(mc_json))
+    throughput_df, prices_df = parse_mc(load_benchmarks(mc_json))
     wall_df, psor_df, order_df = parse_pde(load_benchmarks(pde_json))
 
-    throughput_csv = out_dir / "bench_mc_paths.csv"
-    rmse_csv = out_dir / "bench_mc_rmse.csv"
-    wall_csv = out_dir / "bench_pde_walltime.csv"
-    psor_csv = out_dir / "bench_psor_iterations.csv"
-    equal_csv = out_dir / "bench_mc_equal_time.csv"
-    order_csv = out_dir / "bench_pde_order.csv"
+    # Raw benchmark JSON can contain machine names. Only the content
+    # digest travels with the tables when plotting in another directory.
+    for frame in (throughput_df, prices_df):
+        frame[SOURCE] = digest(mc_json)
 
-    throughput_df.to_csv(throughput_csv, index=False)
-    rmse_df.to_csv(rmse_csv, index=False)
-    wall_df.to_csv(wall_csv, index=False)
-    psor_df.to_csv(psor_csv, index=False)
-    equal_df.to_csv(equal_csv, index=False)
-    order_df.to_csv(order_csv, index=False)
-
-    plot_throughput(throughput_df, out_dir / "bench_mc_paths.png")
-    plot_rmse(rmse_df, out_dir / "bench_mc_rmse.png")
-    plot_equal_time(equal_df, out_dir / "bench_mc_equal_time.png")
-    plot_walltime(wall_df, out_dir / "bench_pde_walltime.png")
-    plot_psor(psor_df, out_dir / "bench_psor_iterations.png")
-    plot_order(order_df, out_dir / "bench_pde_order.png")
-
+    outputs = {
+        "bench_mc_pairs": (
+            throughput_df,
+            plot_throughput if len(throughput_df) > 1 else None,
+        ),
+        "bench_mc_replicates": (prices_df, plot_replicates),
+        "bench_pde_walltime": (wall_df, plot_walltime),
+        "bench_psor_iterations": (psor_df, plot_psor),
+        "bench_pde_order": (order_df, plot_order),
+    }
+    csvs, figures = [], []
+    for name, (table, render) in outputs.items():
+        csv = out_dir / f"{name}.csv"
+        table.to_csv(csv, index=False)
+        csvs.append(str(csv))
+        if render:
+            png = out_dir / f"{name}.png"
+            render(table, png)
+            figures.append(str(png))
+    root = Path(__file__).resolve().parents[1]
     payload = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "mc_json": str(mc_json),
-        "pde_json": str(pde_json),
-        "csv": [
-            str(throughput_csv),
-            str(rmse_csv),
-            str(wall_csv),
-            str(psor_csv),
-            str(equal_csv),
-            str(order_csv),
-        ],
-        "figures": [
-            str(out_dir / "bench_mc_paths.png"),
-            str(out_dir / "bench_mc_rmse.png"),
-            str(out_dir / "bench_pde_walltime.png"),
-            str(out_dir / "bench_psor_iterations.png"),
-            str(out_dir / "bench_mc_equal_time.png"),
-            str(out_dir / "bench_pde_order.png"),
-        ],
+        "protocol": PROTOCOL,
+        "inputs": describe_inputs(
+            [
+                mc_json,
+                pde_json,
+                root / "benchmarks/bench_mc.cpp",
+                root / "benchmarks/bench_pde.cpp",
+                root / "scripts/benchmark_protocol.py",
+                Path(__file__),
+            ]
+        ),
+        "csv": csvs,
+        "figures": figures,
     }
     update_run("benchmarks", payload, append=True, id_field="timestamp")
-
-    print(f"Wrote {throughput_csv}, {rmse_csv}, {wall_csv}, {psor_csv}")
-    print(f"Wrote plots under {out_dir}")
+    print(f"Wrote {len(csvs)} tables and {len(figures)} figures under {out_dir}")
 
 
 if __name__ == "__main__":

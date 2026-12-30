@@ -1,4 +1,5 @@
 #include "quant/portfolio.hpp"
+#include "lognormal.hpp"
 
 #include "quant/black_scholes.hpp"
 
@@ -44,8 +45,9 @@ PositionRisk position_risk(const VanillaPosition& position) {
     double vega;
     double theta;
     double rho;
-    if (position.time <= 0.0 || position.volatility <= 0.0) {
-        // Preserve the scalar library's explicit expiry/deterministic conventions.
+    const double sqrt_time = std::sqrt(position.time);
+    if (position.time <= 0.0 || position.volatility * sqrt_time <= lognormal::narrow_width) {
+        // Use the same exercise and small-time-value calculation as scalar repricing.
         price = option_price(position);
         delta = call ? quant::bs::delta_call(position.spot, position.strike, position.rate, position.dividend,
                                              position.volatility, position.time)
@@ -65,7 +67,6 @@ PositionRisk position_risk(const VanillaPosition& position) {
                                         position.volatility, position.time);
     } else {
         // Fused analytic path: every price/Greek shares one d1/d2 and discount calculation.
-        const double sqrt_time = std::sqrt(position.time);
         const double d1 =
             (std::log(position.spot / position.strike) +
              (position.rate - position.dividend + 0.5 * position.volatility * position.volatility) *

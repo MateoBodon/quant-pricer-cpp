@@ -341,6 +341,7 @@ PYBIND11_MODULE(pyquant_pricer, m) {
     m.doc() = "Option pricing and scenario analysis. Use years for time and annual decimals for rates, "
               "yields and volatility.";
     m.attr("__version__") = quant::version_string();
+    m.attr("coverage_uses_confidence_v2") = true;
 
     // Black–Scholes
     m.def("bs_call", (double (*)(double, double, double, double, double, double))&quant::bs::call_price,
@@ -682,7 +683,9 @@ PYBIND11_MODULE(pyquant_pricer, m) {
 
     m.def("var_cvar_from_pnl", &quant::risk::var_cvar_from_pnl, py::arg("pnl"), py::arg("alpha"),
           "Estimate a loss quantile and expected shortfall from P&L. Pass finite inputs and a confidence "
-          "level strictly between zero and one. Validate the quantile index before use.");
+          "level strictly between zero and one. The sample must be nonempty. VaR is loss number "
+          "ceil(n * alpha) in ascending order, counting from one. CVaR averages the worst (1 - alpha) "
+          "fraction of losses, using part of the boundary observation when needed.");
     m.def("var_cvar_gbm", &quant::risk::var_cvar_gbm, py::arg("spot"), py::arg("mu"), py::arg("sigma"),
           py::arg("horizon_years"), py::arg("position"), py::arg("num_sims"), py::arg("seed"),
           py::arg("alpha"),
@@ -700,9 +703,10 @@ PYBIND11_MODULE(pyquant_pricer, m) {
         .def_readonly("p_cc", &quant::risk::BacktestStats::p_cc);
     m.def("kupiec_christoffersen", &quant::risk::kupiec_christoffersen, py::arg("exceptions"),
           py::arg("alpha"),
-          "Experimental exception statistics. The frequency calculation treats alpha as an exception "
-          "probability. The independence likelihood miscounts transitions. Do not use the reported tests to "
-          "assess coverage.");
+          "Test VaR coverage using at least two ordered indicators (1 for a breach, 0 otherwise). "
+          "Pass confidence alpha in (0, 1). The expected breach rate is 1 - alpha. Frequency uses all "
+          "observations. Independence uses adjacent pairs. Sparse counts limit the reliability of the "
+          "asymptotic chi-square p-values.");
     m.def("var_cvar_t", &quant::risk::var_cvar_t, py::arg("mu"), py::arg("sigma"), py::arg("nu"),
           py::arg("horizon_years"), py::arg("position"), py::arg("num_sims"), py::arg("seed"),
           py::arg("alpha"),

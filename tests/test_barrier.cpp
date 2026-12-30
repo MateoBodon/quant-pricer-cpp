@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+#include <limits>
+#include <stdexcept>
 
 #include "quant/barrier.hpp"
 #include "quant/black_scholes.hpp"
@@ -181,4 +183,82 @@ TEST(Barrier, KnockOutRebateDiscountsOnlyThroughCrossingStep) {
     EXPECT_NEAR(rebate(102.0).value, 3.0 * std::exp(-0.03), 1e-12);
     EXPECT_EQ(rebate(102.0).std_error, 0.0);
     EXPECT_NEAR(rebate(104.0).value, 3.0 * std::exp(-0.05), 1e-12);
+}
+
+TEST(Barrier, DeterministicTouchAndExpiry) {
+    const BarrierSpec down{BarrierType::DownOut, 95, 0};
+    mc::McParams p{100, 90, 0, .05129329438755054, 0, 1, 64, 2025};
+    for (int n : {1, 7, 8, 32, 128}) {
+        p.num_steps = n;
+        p.rate_schedule.reset();
+        const auto price = [&]() { return mc::price_barrier_option(p, 90, OptionType::Call, down).estimate; };
+        EXPECT_EQ(price().value, 0);
+        p.rate_schedule = PiecewiseConstant{{.5, 1}, {0, 0}};
+        EXPECT_EQ(price().value, 0);
+        EXPECT_EQ(price().std_error, 0);
+    }
+    p.num_steps = 32;
+    p.num_paths = 1;
+    p.qmc = mc::McParams::Qmc::Sobol;
+    EXPECT_EQ(mc::price_barrier_option(p, 90, OptionType::Call, down).estimate.std_error, 0);
+    p.dividend = .051;
+    EXPECT_GT(mc::price_barrier_option(p, 90, OptionType::Call, down).estimate.value, 5);
+    p.time = 0;
+    p.bridge = mc::McParams::Bridge::BrownianBridge;
+    EXPECT_EQ(mc::price_barrier_option(p, 90, OptionType::Call, down).estimate.value, 10);
+    const BarrierSpec inactive{BarrierType::DownIn, 95, 3};
+    EXPECT_EQ(mc::price_barrier_option(p, 90, OptionType::Call, inactive).estimate.value, 3);
+}
+
+TEST(Barrier, TwoSobolCoordinatesPerStep) {
+    const BarrierSpec down{BarrierType::DownOut, 95, 0};
+    mc::McParams p{100, 100, 0, 0, .2, 1, 4096, 2025};
+    p.qmc = mc::McParams::Qmc::Sobol;
+    p.bridge = mc::McParams::Bridge::BrownianBridge;
+    p.num_steps = 32;
+    auto run = [&]() { return mc::price_barrier_option(p, 100, OptionType::Call, down).estimate; };
+    const auto v = run();
+    const double analytic = bs::reiner_rubinstein_price(OptionType::Call, down, 100, 100, 0, 0, .2, 1);
+    EXPECT_NEAR(v.value, analytic, .4);
+    EXPECT_TRUE(std::isnan(v.std_error) && std::isnan(v.ci_low) && std::isnan(v.ci_high));
+    p.num_steps = 33;
+    EXPECT_THROW(run(), std::invalid_argument);
+    p.num_steps = 1;
+    auto invalid = down;
+    invalid.B = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_THROW(mc::price_barrier_option(p, 100, OptionType::Call, invalid), std::invalid_argument);
+    p.num_paths = 0;
+    EXPECT_THROW(run(), std::invalid_argument);
+}
+
+TEST(Barrier, ActivatedCallCanHaveInfiniteForwardAndFinitePresentValue) {
+    mc::McParams p{100, 100, 706, 0, 0, 1, 2, 7};
+    const auto call = [&] {
+        return mc::price_barrier_option(p, p.strike, OptionType::Call, {BarrierType::UpIn, p.spot}).estimate;
+    };
+    EXPECT_DOUBLE_EQ(call().value, 100);
+    p.rate = 800;
+    EXPECT_DOUBLE_EQ(call().value, 100);
+    p.rate = .1;
+    p.time = 10;
+    p.spot = p.strike = 1e308;
+    EXPECT_DOUBLE_EQ(call().value, 1e308 * (1 - std::exp(-1.0)));
+    p.dividend = -1;
+    EXPECT_THROW(call(), std::overflow_error);
+    p.vol = .2;
+    EXPECT_THROW(call(), std::overflow_error);
+}
+
+TEST(Barrier, TimeValueBelowOneTick) {
+    mc::McParams p{100, 100, 0, 0, 1e-17, 1, 4096, 17, true, false};
+    const auto vanilla = mc::price_european_call(p).estimate;
+    // No finite shock from this stream can reach a barrier 20 units below spot.
+    for (const auto side : {OptionType::Call, OptionType::Put}) {
+        const auto b = mc::price_barrier_option(p, p.strike, side, {BarrierType::DownOut, 80.}).estimate;
+        EXPECT_GT(b.std_error, 0);
+        EXPECT_NEAR(b.value, vanilla.value, 2e-29);
+        EXPECT_NEAR(b.std_error, vanilla.std_error, 2e-30);
+        const auto active = mc::price_barrier_option(p, p.strike, side, {BarrierType::UpIn, 100.}).estimate;
+        EXPECT_NEAR(active.value, 100 * std::erf(p.vol / std::sqrt(8.0)), 1e-29);
+    }
 }

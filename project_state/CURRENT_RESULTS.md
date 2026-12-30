@@ -17,6 +17,20 @@ commands:
 
 ## Unreleased regression checks
 
+[The European call comparison](../docs/Validation.md#sobol-sampling-and-the-first-path)
+keeps all 64 observation dates. One fixed Sobol estimate fell from
+6,926.72 to 7.98206 against an analytic 7.96557. With 16 independent
+digital shifts, the root mean square error per run was 0.03543 in
+forward order and 0.00161 with a bridge. The bridge uses the first
+draw for the terminal value, the only stock price this payoff needs.
+
+[Risk checks](../docs/Design.md#expected-shortfall) cover the tail
+mass at a loss threshold and the frequency and sequence of breaches.
+The [sampling review](../docs/agent_runs/20261229_121000_ticket-104_sampling-and-risk/RESULTS.md)
+records the paired path and observation-date checks. The new native
+benchmark counts antithetic pairs per second and estimates uncertainty
+from separate runs. The snapshot below keeps its original counters.
+
 [Barrier Monte Carlo](../docs/Validation.md#knock-out-calls-and-the-stock-control)
 now ignores the terminal stock adjustment. For the one-year call with
 spot and strike 100 and a knock-out at 95, the old default returned

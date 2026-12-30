@@ -52,6 +52,12 @@ one adjustment even changed the payoff into a put. The
 [validation guide](../Validation.md) gives a check you can reproduce
 and explains which settings to use on older builds.
 
-The [numerical results](../Results.md) cover accuracy, timing and the
-known error in the Heston variance simulation. For European Heston
-prices, use the analytic implementation.
+For a European call, a [second example](https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Validation.html#sobol-sampling-and-the-first-path)
+shows why one Sobol point can dominate an entire average. Compare
+the estimate with the analytic price, then change the order in which
+the simulation fills in the path.
+
+Check [Heston calls at two strikes](https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Results.html#heston-strike-check)
+before using the analytic engine as a reference. Its integration rule
+can reverse the order of short-dated call prices. The variance
+simulation has a separate error.

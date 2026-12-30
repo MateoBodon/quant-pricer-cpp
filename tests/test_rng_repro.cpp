@@ -1,3 +1,4 @@
+#include "../src/mc_inputs.hpp"
 #include <gtest/gtest.h>
 
 #include "quant/mc.hpp"
@@ -39,6 +40,22 @@ quant::mc::McResult run_with_threads(const quant::mc::McParams& base, int thread
 }
 
 } // namespace
+
+TEST(RngDeterminism, PcgWorkerSeeds) {
+    using quant::mc::detail::worker_seed;
+    auto p = make_params();
+    p.rng = quant::rng::Mode::Mt19937; // legacy name for PCG64
+    for (const auto stride : {0x9E3779B97F4A7C15ULL, 0x517cc1b727220a95ULL}) {
+        p.seed = 17;
+        EXPECT_EQ(worker_seed(p, stride, 0, 1), 17u);
+        EXPECT_EQ(worker_seed(p, stride, 0, 2), 17u + stride);
+        EXPECT_EQ(worker_seed(p, stride, 1, 2), 17u + 2 * stride);
+        p.seed = 0;
+        EXPECT_EQ(worker_seed(p, stride, 0, 1), stride);
+        EXPECT_EQ(worker_seed(p, stride, 0, 2), stride);
+        EXPECT_EQ(worker_seed(p, stride, 1, 2), 2 * stride);
+    }
+}
 
 TEST(RngDeterminism, CounterRngThreadInvariant) {
     const auto params = make_params();

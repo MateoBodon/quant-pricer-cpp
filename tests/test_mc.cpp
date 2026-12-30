@@ -1,8 +1,11 @@
 #include "quant/black_scholes.hpp"
 #include "quant/mc.hpp"
 #include "quant/pde.hpp"
+#include "quant/qmc/sobol.hpp"
 #include <array>
 #include <gtest/gtest.h>
+#include <limits>
+#include <stdexcept>
 
 using namespace quant;
 
@@ -215,4 +218,143 @@ TEST(MonteCarloSlow, QmcReducesErrorVsAnalytic) {
     double e2 = std::abs(r2.estimate.value - bs_price);
     // QMC should typically reduce absolute error
     EXPECT_LT(e2, e1 * 0.95);
+}
+
+TEST(MonteCarloFast, SobolCoordinatesAndOpenCells) {
+    using Net = qmc::SobolSequence;
+    EXPECT_THROW(Net(0), std::invalid_argument);
+    EXPECT_THROW(Net(65), std::invalid_argument);
+    EXPECT_THROW((void)Net{std::numeric_limits<std::size_t>::max()}, std::invalid_argument);
+    for (bool shifted : {false, true}) {
+        Net net(64, shifted, 2025);
+        std::array<int, 4> quadrant{};
+        std::array<double, 64> point{};
+        for (int i = 0; i < 4096; ++i) {
+            net.generate(i, point.data());
+            ++quadrant[2 * (point[0] >= .5) + (point[1] >= .5)];
+        }
+        for (int n : quadrant)
+            EXPECT_EQ(n, 1024);
+    }
+    Net unshifted(2);
+    // Binary order. The first direction of each coordinate is 1/2.
+    EXPECT_DOUBLE_EQ(unshifted.generate(0)[0], 0x1p-53);
+    EXPECT_DOUBLE_EQ(unshifted.generate(2)[0], .25 + 0x1p-53);
+    EXPECT_DOUBLE_EQ(unshifted.generate(2)[1], .75 + 0x1p-53);
+    EXPECT_DOUBLE_EQ(unshifted.generate(std::numeric_limits<std::uint64_t>::max())[0], 1 - 0x1p-53);
+}
+
+TEST(MonteCarloFast, OneSobolNetIsOneEstimate) {
+    mc::McParams p{100, 100, 0, 0, .2, 1, 4096, 123, true, false};
+    p.num_steps = 64;
+    const double exact = bs::call_price(100, 100, 0, 0, .2, 1);
+    p.qmc = mc::McParams::Qmc::Sobol;
+    const auto fixed = mc::price_european_call(p).estimate;
+    EXPECT_NEAR(fixed.value, exact, .25);
+    EXPECT_TRUE(std::isnan(fixed.std_error) && std::isnan(fixed.ci_low) && std::isnan(fixed.ci_high));
+    p.seed = 456;
+    EXPECT_DOUBLE_EQ(mc::price_european_call(p).estimate.value, fixed.value);
+    p.qmc = mc::McParams::Qmc::SobolScrambled;
+    const auto shifted = mc::price_european_call(p).estimate;
+    EXPECT_NE(fixed.value, shifted.value);
+    EXPECT_TRUE(std::isnan(shifted.std_error));
+    p.seed = 0;
+    EXPECT_DOUBLE_EQ(mc::price_european_call(p).estimate.value, fixed.value);
+    p.qmc = mc::McParams::Qmc::None;
+    p.num_paths = 1;
+    EXPECT_TRUE(std::isnan(mc::price_european_call(p).estimate.std_error));
+    p.num_paths = 0;
+    EXPECT_THROW(mc::price_european_call(p), std::invalid_argument);
+    p.num_paths = 128;
+    p.num_steps = 0;
+    EXPECT_THROW(mc::price_european_call(p), std::invalid_argument);
+}
+
+TEST(MonteCarloFast, ScheduleKnotsInsideOneStep) {
+    mc::McParams p{100, 100, 0, 0, 0, 1, 512, 13, true, false};
+    p.rate_schedule = PiecewiseConstant{{.5, 1}, {0, .2}};
+    const double exact = 100 * (1 - std::exp(-.1));
+    EXPECT_NEAR(mc::price_european_call(p).estimate.value, exact, 1e-12);
+    p.dividend_schedule = PiecewiseConstant{{.25, .50, .75}, {.02, .04, .01}};
+    p.vol_schedule = PiecewiseConstant{{.25, .7, 1}, {.3, .1, .2}};
+    // Same terminal law and same draws when all the knots are inside one step.
+    auto flat = p;
+    flat.rate_schedule.reset();
+    flat.dividend_schedule.reset();
+    flat.vol_schedule.reset();
+    flat.rate = .1;
+    flat.dividend = .25 * .02 + .25 * .04 + .5 * .01;
+    flat.vol = std::sqrt(.25 * .09 + .45 * .01 + .30 * .04);
+    const auto scheduled = mc::price_european_call(p).estimate;
+    EXPECT_NEAR(scheduled.value, mc::price_european_call(flat).estimate.value, 1e-11);
+    EXPECT_NEAR(mc::greeks_european_call(p).delta.value, mc::greeks_european_call(flat).delta.value, 1e-11);
+    p.vol_schedule->values[0] = -.1;
+    EXPECT_THROW(mc::price_european_call(p), std::invalid_argument);
+    p.vol_schedule->values[0] = .3;
+    p.rate_schedule->times.back() = .5;
+    EXPECT_THROW(mc::price_european_call(p), std::invalid_argument);
+}
+
+TEST(MonteCarloFast, ScheduledBridgeUsesTheTerminalDraw) {
+    mc::McParams p{100, 100, .02, .01, .2, 1, 512, 29, true, false};
+    p.bridge = mc::McParams::Bridge::BrownianBridge;
+    p.qmc = mc::McParams::Qmc::Sobol;
+    const double first = mc::price_european_call(p).estimate.value;
+    p.num_steps = 24;
+    p.rate_schedule = PiecewiseConstant{{.5, 1}, {.02, .02}};
+    EXPECT_NEAR(mc::price_european_call(p).estimate.value, first, 1e-11);
+    p.time = 0;
+    EXPECT_EQ(mc::price_european_call(p).estimate.value, 0);
+    EXPECT_THROW(mc::greeks_european_call(p), std::invalid_argument);
+}
+
+TEST(MonteCarloFast, CalendarThetaNearExpiry) {
+    mc::McParams p{100, 100, 0, 0, .2, .0001, 32768, 17};
+    for (bool pair : {false, true}) {
+        p.antithetic = pair;
+        for (double time : {.000001, .0001, .00011, .25}) {
+            p.time = time;
+            const double analytic = bs::theta_call(p.spot, p.strike, p.rate, p.dividend, p.vol, p.time);
+            const auto theta = mc::greeks_european_call(p).theta;
+            EXPECT_LT(theta.value, 0);
+            EXPECT_GT(theta.std_error, 0);
+            EXPECT_NEAR(theta.value, analytic, 5 * theta.std_error);
+        }
+    }
+    p.rate = .03;
+    p.dividend = .015;
+    p.spot = 120;
+    const auto carry = mc::greeks_european_call(p).theta;
+    EXPECT_NEAR(carry.value, bs::theta_call(120, 100, .03, .015, .2, .25), 5 * carry.std_error);
+}
+
+TEST(MonteCarloFast, ZeroVarianceIsAnExactPrice) {
+    mc::McParams p{100, 92, .04, .01, 0, 1, 1, 7};
+    p.qmc = mc::McParams::Qmc::Sobol;
+    const auto v = mc::price_european_call(p).estimate;
+    EXPECT_NEAR(v.value, 100 * std::exp(-.01) - 92 * std::exp(-.04), 1e-13);
+    EXPECT_EQ(v.ci_low, v.value);
+    EXPECT_EQ(v.ci_high, v.value);
+    EXPECT_EQ(v.std_error, 0);
+    EXPECT_THROW(mc::greeks_european_call(p), std::invalid_argument);
+}
+
+TEST(MonteCarloFast, ExerciseNearFloatingPointResolution) {
+    // A direct comparison of S*exp(shock) to K rounds both legs of
+    // almost every pair to 100, losing the entire payoff and the Greeks.
+    mc::McParams p{100, 100, 0, 0, 1e-17, 1, 32768, 17, true, false};
+    const double density = 1 / std::sqrt(2 * std::acos(-1.0));
+    for (bool control : {false, true}) {
+        p.control_variate = control;
+        const auto v = mc::price_european_call(p).estimate;
+        EXPECT_GT(v.std_error, 0);
+        EXPECT_NEAR(v.value, 100 * p.vol * density, 5 * v.std_error);
+    }
+    const auto g = mc::greeks_european_call(p);
+    EXPECT_NEAR(g.delta.value, .5, 1e-14);
+    EXPECT_NEAR(g.vega.value, 100 * density, 5 * g.vega.std_error);
+    EXPECT_NEAR(g.gamma_mixed.value, density / (100 * p.vol), 5 * g.gamma_mixed.std_error);
+    EXPECT_NEAR(g.theta.value, -50 * p.vol * density, 5 * g.theta.std_error);
+    p.vol = 1e-200;
+    EXPECT_THROW(mc::price_european_call(p), std::underflow_error);
 }

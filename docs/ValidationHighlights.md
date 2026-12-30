@@ -39,8 +39,10 @@ inputs in the linked table.
 
 ## Comparisons that need care
 
-The equal-time Sobol table projects dispersion across replications.
-Its `rmse` column omits bias against a reference. The Heston simulation
+The archived equal-time Sobol table extrapolates price dispersion.
+Its `rmse` columns omit bias. The [European call check](Validation.md#sobol-sampling-and-the-first-path)
+compares individual estimates directly with the analytic price.
+The archived Heston simulation
 has a known variance update error. The old barrier benchmark requested
 a control that changes the payoff on surviving paths.
 

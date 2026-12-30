@@ -30,27 +30,28 @@ distinguished.
 
 ## Observation dates and control variates
 
-For an Asian call with a single observation at expiry, both averaging
-rules reduce to the same European payoff. At multiple dates the
-arithmetic average is at least the geometric average on every path.
-Together these properties check the payoff and the observation
-schedule. Test the geometric control against that same schedule before
-measuring any reduction in variance.
+The [Asian tests](tests/test_asian.cpp) check the single-date payoff
+and a geometric control with seven observations. Both methods in
+the [native benchmark](benchmarks/bench_mc.cpp) now price the same
+64-fixing contract. An independent Asian price would let readers
+distinguish bias from the variation across runs.
 
-A discrete lookback can miss an extreme between observations. On a
-single path, adding observation dates can only raise the sampled
-maximum or lower the sampled minimum. Use nested grids to verify this
-ordering. Check the exact normal draws in an antithetic pair too.
+A discrete lookback can miss an extreme between observations.
+The [nested-grid check](tests/test_lookback.cpp) verifies that adding
+dates to the same path can only raise the maximum or lower the
+minimum. Pricing a continuously observed lookback requires a separate
+treatment of the intervals between dates.
 
 <a name="43-risk-analytics-demo"></a>
 
 ## Exception statistics
 
-For a 95% confidence level, five exceptions in 100 observations give
-a frequency likelihood ratio statistic of zero. The independence
-statistic requires its own check. Count transitions between adjacent
-observations and evaluate the two likelihoods directly. Include
-sequences with no exceptions and with no transitions from one state.
+The [coverage tests](tests/test_risk.cpp) check the likelihoods against
+hand-counted breaches and transitions. With few breaches, the
+chi-square approximation can still be poor. For short histories,
+enumerate possible sequences under independent forecasts with the
+target breach rate. Compare the exact rejection probability with the
+nominal test size.
 
 ## Workload comparisons
 

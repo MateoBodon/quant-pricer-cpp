@@ -32,7 +32,7 @@ builds set `control_variate` to false in C++ and Python and omit `--cv`
 in the barrier CLI. Recompute affected results. The [example and
 regression check](../docs/Validation.md#knock-out-calls-and-the-stock-control)
 explain why a narrow sampling interval cannot establish accuracy.
-The [historical benchmark](../benchmarks/bench_mc.cpp) requested the
+The [historical benchmark](https://github.com/MateoBodon/quant-pricer-cpp/blob/99dd95b03d0c2062fcb86e4217ca16709b139a8e/benchmarks/bench_mc.cpp) requested the
 control. Its barrier precision figures refer to the old calculation.
 
 ## Scheduled barrier inputs
@@ -44,36 +44,51 @@ uses the same step convention as the path generator. The approximation
 can miss changes within a step. Rebate settlement at the end of a
 crossing step can also differ from immediate payment.
 
-## Unresolved numerical issues
+## Earlier estimates to recompute
 
+- **Sobol prices.** Earlier direction numbers repeated the first
+  coordinate. A separate problem at the first point could dominate an
+  entire simulation. [The 64-step call](../docs/Validation.md#sobol-sampling-and-the-first-path)
+  shows both effects. Rebuild before repricing. A single run now
+  returns a point estimate without a sampling interval.
+- **Asian options.** The old arithmetic control used the wrong price
+  for a discrete geometric average. Geometric and floating payoffs
+  also used the wrong inputs. Reprice using the [actual observation
+  dates](../docs/Design.md#asian-calls). For a single fixing the
+  controlled price went from 4.59637 to the European value 7.96557.
+- **Numerical precision.** At very low positive volatility, rounding
+  the stock before subtracting the strike could erase a payoff. Reprice
+  [near-strike options](../docs/Design.md#small-price-changes-near-the-strike)
+  when the simulated moves approach floating-point resolution. A zero
+  sampling error alone cannot establish price accuracy.
+- **PCG64 streams.** Previous OpenMP builds added a seed offset even
+  with one worker. The [one-worker replay](../docs/RUNBOOK.md#timing-and-sampling-error)
+  now follows the serial convention. Multiple workers still use
+  separate starting seeds.
+- **Lookbacks.** The earlier paired path used fresh draws. Recompute
+  paired estimates and errors with opposite shocks. Only the grid
+  dates and inception enter the maximum or minimum.
+- **Risk.** Recalculate [expected shortfall](../docs/Design.md#expected-shortfall)
+  using the correct tail fraction. Earlier [coverage tests](../docs/Design.md#var-coverage)
+  treated confidence as the probability of a breach and overcounted
+  transitions. Five breaches in 100 observations at 95% confidence now
+  give a frequency statistic of zero to rounding precision, down from
+  about 530. For `0010110101` the independence statistic changes from
+  −2.479 to 2.863.
+
+## Remaining numerical limits
+
+- **Sampling error.** A run in which no path exercises can report
+  zero error even though the option has value. Check the exercise
+  region and an independent price before relying on a narrow interval.
+- **Greek conventions.** With term structures, theta holds the
+  effective rates and volatility fixed. Roll the curves explicitly for
+  a dated scenario. See [sensitivity units](../docs/Greeks.md).
 - **Heston calibration.** The [standalone script](../scripts/calibrate_heston.py)
   can produce a negative call price. Its optimizer can report success
   for parameters outside the stated bounds. See the
   [single-contract check](../data/README.md). The C++ analytic engine
   uses a separate characteristic function.
-- **Asian options.** [Both averaging settings](../src/asian.cpp) use
-  the arithmetic mean. Floating strike uses the positive part of
-  initial spot minus that mean. The geometric control uses a price
-  inconsistent with the observation dates. With one observation,
-  spot and strike 100, rate and yield zero, volatility 20% and one
-  year left, the controlled call returned 4.59637 with near-zero
-  standard error. The payoff equals a European call worth 7.96557.
-  Use a fixed strike, arithmetic averaging and `use_geometric_cv = false`
-  (`--no_cv` in the CLI).
-- **Lookbacks.** The [simulation](../src/lookback.cpp) observes extrema
-  at grid dates, including inception. Brownian bridge ordering does
-  not recover extrema between dates. The second path in an antithetic
-  pair draws new shocks, so the flag does not produce opposite paths.
-- **Risk backtests.** The [exception test](../src/risk.cpp) interprets
-  `alpha` as the exception probability. The VaR functions interpret it
-  as confidence. With 95% confidence and five exceptions in 100 trials,
-  the frequency likelihood ratio statistic should be zero. The
-  [existing test](../tests/test_risk.cpp) checks the tail conversion
-  using the statistic the function returned, about 530.
-  The independence likelihood also overcounts transitions. For
-  `0010110101` the statistic was −2.479 against 2.863 from the four
-  observed transition counts. Do not use those statistics or p-values
-  to assess coverage.
 
 ## Earlier findings
 
@@ -106,8 +121,11 @@ crossing step can also differ from immediate payment.
 - **Open** — In the exponential branch of Heston QE, a sign error can
   collapse the positive part of the variance mixture to zero. See the
   [one-step calculation](../docs/agent_runs/20261228_004910_ticket-100_boundary-review/RESULTS.md).
-  The historical pricing bias remains unresolved. Use the analytic
-  implementation for European reference prices.
+  The historical pricing bias remains unresolved.
+- **Heston integration.** The fixed 32-point rule can make a
+  [seven-day call](../docs/Results.md#heston-prices-across-strikes)
+  more expensive at a higher strike. Check prices independently,
+  including those used to infer volatility.
 - WRDS live runs are gated by environment variables (`WRDS_ENABLED=1` + credentials); MARKET tests skip without them (`wrds_pipeline/tests/test_wrds_pipeline.py`).
 - RESOLVED (2025-12-23): WRDS pipeline previously lacked explicit as-of guards for `quote_date` mismatches in calibration/OOS; hard checks and poison FAST tests added. Run log: `docs/agent_runs/20251223_183500_ticket-02_wrds-asof-checks/`.
 - RESOLVED (2025-12-25): Headline synthetic scripts previously allowed implicit defaults; now require frozen protocol configs and record hashes in manifest/metrics snapshot. Run log: `docs/agent_runs/20251225_221338_ticket-04_freeze-validation-grid/`.

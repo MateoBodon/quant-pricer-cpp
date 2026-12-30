@@ -70,6 +70,67 @@ account is needed for the examples here.
 For memory and undefined behavior checks on supported compilers, configure
 a separate directory with `-DQUANT_ENABLE_SANITIZERS=ON` and OpenMP off.
 
+## Timing and sampling error
+
+After building `quant_cli`, run `bash scripts/demo.sh --commands`.
+The walkthrough gives each sampler the same total number of pairs
+and reports the uncertainty it can estimate. It writes no files.
+For a comparison with a known option price, run
+`python -IB python/examples/sobol_call.py --json`.
+
+For a reproducible PCG64 stream, use one worker. On the same toolchain,
+this command uses the same draws with or without OpenMP.
+
+```sh
+build/quant_cli mc 100 100 0 0 .2 1 64 17 1 none none 1 --rng=pcg64 --threads=1 --json
+```
+
+For vanilla and barrier Monte Carlo, `threads` is the configured maximum
+(one in a serial build). The CLI caps the requested number at
+`OMP_THREAD_LIMIT` when set to a positive integer. The runtime can
+supply fewer workers.
+`actual_threads` records the simulation team size, or zero for a direct
+solution. `greeks_actual_threads` records the separate Greeks run.
+With multiple workers, PCG64 assigns each worker a different starting
+seed. Changing the team size can change the estimate. The counter
+sampler indexes draws by path, though summation order can still affect
+rounding.
+
+To time the native solvers, use a disposable full checkout with the
+Python dependencies installed. These commands write fresh measurements
+and update the local manifest. Keep the raw timing files private.
+They can include the host name and local paths.
+
+```sh
+cmake --build build --target bench_mc bench_pde -j 1
+mkdir -p build/measurements
+for name in bench_mc bench_pde
+do
+    "build/$name" --benchmark_min_time=0.05s --benchmark_repetitions=1 \
+        --benchmark_out="build/measurements/$name.json" --benchmark_out_format=json
+done
+python scripts/generate_bench_artifacts.py \
+    --mc-json build/measurements/bench_mc.json \
+    --pde-json build/measurements/bench_pde.json \
+    --out-dir build/measurements
+```
+
+- `bench_mc_pairs.csv` measures antithetic pairs per second on a
+  one-step European call. An OpenMP build requests one, two, four
+  and eight threads. Without OpenMP only the one-thread case runs.
+- `bench_mc_replicates.csv` holds the sample size fixed. Each
+  estimated price averages 16 runs of 4,096 pairs on one thread.
+  The elapsed time covers all 16 runs. Their standard deviation
+  divided by four estimates the standard error of the mean.
+- The finite-difference check compares the timed call prices with
+  the errors recorded on the same grids. The American put benchmark
+  records the number of solver iterations separately from the number
+  of times the timing harness invokes it.
+
+For each case, Google Benchmark can repeat a timed calculation to
+measure its duration. It reuses the same seeds. Those repetitions
+provide no additional evidence about sampling error.
+
 <a name="wrds-real-data-export-ax162-s--worker_default"></a>
 
 <a name="wrds-sample-pipeline"></a>
