@@ -4,6 +4,8 @@
 The original CSV keeps its column names for old readers. Its rmse_* fields
 project standard deviations by assuming inverse square root scaling for both
 methods. The chart and companion measurements CSV use the actual runs.
+For the European call the measurements also report pricing errors against
+Black–Scholes. The arithmetic Asian call has no reference in this script.
 """
 from __future__ import annotations
 
@@ -23,7 +25,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from manifest_utils import ARTIFACTS_ROOT, describe_inputs, update_run
+from manifest_utils import ARTIFACTS_ROOT, MANIFEST_PATH, update_run
+from report_files import stage_report
 from scipy.stats import norm, qmc
 
 
@@ -132,8 +135,22 @@ def dispersion_over_replicates(
     return spread, mean_est, duration
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
+def pricing_error(mean: float, sd: float, reference: float, reps: int) -> float:
+    """RMS error of the individual runs, with sd computed using divisor reps−1."""
+    if (
+        reps < 2
+        or not math.isfinite(sd)
+        or sd < 0
+        or not math.isfinite(mean - reference)
+    ):
+        raise ValueError(
+            "Expected finite prices and a sample deviation from at least two runs"
+        )
+    return math.hypot(mean - reference, sd * math.sqrt((reps - 1) / reps))
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--fast", action="store_true", help="Use fewer paths for CI")
     ap.add_argument(
         "--output",
@@ -152,7 +169,25 @@ def main() -> None:
         default=6,
         help="Number of projected time budgets per payoff in the historical table",
     )
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
+    csv_path = Path(args.csv)
+    fig_path = Path(args.output)
+    if csv_path.suffix.lower() != ".csv" or not fig_path.suffix:
+        ap.error("Choose a .csv table and a figure with a file extension")
+    measured_path = csv_path.with_name(csv_path.stem + "_measurements.csv")
+    try:
+        with stage_report(
+            [Path(__file__)], [csv_path, measured_path, fig_path], write_manifest=True
+        ) as (staged, sources):
+            _run(args, csv_path, measured_path, fig_path, staged, sources)
+    except (ArithmeticError, ValueError, OSError, RuntimeError) as exc:
+        ap.error(str(exc))
+    print(f"Wrote {fig_path}")
+    print(f"Wrote measurements to {measured_path}")
+    print(f"Wrote the historical square-root projection to {csv_path}")
+
+
+def _run(args, csv_path, measured_path, fig_path, staged, sources) -> None:
 
     mkt_call = MarketSpec()
     mkt_asian = MarketSpec()
@@ -168,7 +203,7 @@ def main() -> None:
     budget_count = max(3, args.budget_count)
 
     summary_rows: List[Dict[str, float | str]] = []
-    measurements: List[Dict[str, float | str]] = []
+    measurements: List[Dict[str, float | str | None]] = []
     payload_stats: Dict[str, Dict[str, Dict[str, float | List[float]]]] = {}
 
     payoff_specs = [
@@ -177,6 +212,7 @@ def main() -> None:
     ]
 
     for kind, mkt, steps, _title in payoff_specs:
+        reference = black_scholes_call(mkt) if kind == "call" else None
         payload_stats[kind] = {}
         method_stats: Dict[str, Dict[str, float | List[float]]] = {}
         for method in ["prng", "qmc"]:
@@ -208,6 +244,12 @@ def main() -> None:
                         "mean_price": mean_est,
                         "sd_price": spread,
                         "seconds_per_run": duration / reps,
+                        "reference_price": reference,
+                        "price_rmse": (
+                            pricing_error(mean_est, spread, reference, reps)
+                            if reference is not None
+                            else None
+                        ),
                     }
                 )
                 stats.append(
@@ -281,16 +323,10 @@ def main() -> None:
                 }
             )
 
-    csv_path = Path(args.csv)
-    csv_path.parent.mkdir(parents=True, exist_ok=True)
     summary_df = pd.DataFrame(summary_rows)
-    summary_df.to_csv(csv_path, index=False, float_format="%.10f")
-
-    measured_path = csv_path.with_name(csv_path.stem + "_measurements.csv")
+    summary_df.to_csv(staged[csv_path], index=False, float_format="%.10f")
     measured = pd.DataFrame(measurements)
-    measured.to_csv(measured_path, index=False)
-    fig_path = Path(args.output)
-    fig_path.parent.mkdir(parents=True, exist_ok=True)
+    measured.to_csv(staged[measured_path], index=False)
     fig, axes = plt.subplots(2, 2, figsize=(9.35, 6.8), sharex=True, sharey="row")
     fig.subplots_adjust(
         top=0.795, bottom=0.15, left=0.116, right=0.973, wspace=0.13, hspace=0.15
@@ -336,8 +372,10 @@ def main() -> None:
     axes[1, 0].set_ylabel("Mean time per run (ms)")
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="lower center", ncol=2, frameon=False)
-    fig.savefig(fig_path, dpi=180)
-    plt.close(fig)
+    try:
+        fig.savefig(staged[fig_path], dpi=180)
+    finally:
+        plt.close(fig)
 
     time_per_path_payload: Dict[str, Dict[str, float]] = {}
     slopes_payload: Dict[str, Dict[str, float]] = {}
@@ -374,12 +412,10 @@ def main() -> None:
         "measurements": str(measured_path),
         "figure_statistic": "measured_standard_deviation",
         "csv_statistic": "projected_standard_deviation",
-        "inputs": describe_inputs([Path(__file__)]),
+        "european_reference": black_scholes_call(mkt_call),
+        "inputs": sources,
     }
-    update_run("qmc_vs_prng_equal_time", payload)
-    print(f"Wrote {fig_path}")
-    print(f"Wrote measurements to {measured_path}")
-    print(f"Wrote the historical square-root projection to {csv_path}")
+    update_run("qmc_vs_prng_equal_time", payload, staged_path=staged[MANIFEST_PATH])
 
 
 if __name__ == "__main__":

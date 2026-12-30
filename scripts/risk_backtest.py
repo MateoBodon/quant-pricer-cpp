@@ -2,7 +2,8 @@
 """Check daily normal VaR forecasts against realized returns.
 
 Supply a CSV with one decimal return in the ret column per consecutive session,
-oldest first. A date column is optional. The first 250 rows set the first forecast.
+oldest first. For dated results include one date per row in YYYY-MM-DD
+format. The first 250 rows set the first forecast.
 """
 import argparse
 import json
@@ -12,6 +13,7 @@ from statistics import NormalDist
 
 import numpy as np
 import pandas as pd
+from report_files import stage_report
 
 WINDOW = 250
 
@@ -45,7 +47,25 @@ def kupiec_pvalue(num_obs: int, num_exceed: int, alpha: float) -> float:
 def rolling_forecasts(returns_csv, alpha):
     """Use yesterday's window and today's return. Retain the original row indices."""
     _confidence(alpha)
-    df = pd.read_csv(returns_csv, skip_blank_lines=False)
+    # Inspect the original names before pandas renames a second "ret" to
+    # "ret.1". A join can otherwise silently select the wrong series.
+    cursor = returns_csv.tell() if hasattr(returns_csv, "tell") else None
+    header = pd.read_csv(
+        returns_csv, header=None, nrows=1, dtype=str, keep_default_na=False
+    ).iloc[0]
+    if cursor is not None:
+        returns_csv.seek(cursor)
+    for name in ("ret", "date"):
+        if (header == name).sum() > 1:
+            raise ValueError(f"Duplicate {name} column. Supply one series per file.")
+    df = pd.read_csv(
+        returns_csv,
+        skip_blank_lines=False,
+        dtype={"date": str},
+        float_precision="round_trip",
+    )
+    if not isinstance(df.index, pd.RangeIndex):
+        raise ValueError("Each row needs the same number of fields as the header")
     if "ret" not in df or df.empty:
         raise ValueError("Supply at least one row with a ret column")
     if pd.api.types.is_bool_dtype(df["ret"]):
@@ -56,13 +76,21 @@ def rolling_forecasts(returns_csv, alpha):
             "Missing or nonfinite return. Supply consecutive observations."
         )
     if "date" in df:
-        dates = pd.to_datetime(df["date"], errors="raise")
+        # Numeric calendar labels otherwise become nanoseconds since 1970.
+        dates = pd.to_datetime(df["date"], format="ISO8601", errors="raise")
+        if (
+            not df["date"]
+            .str.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8}", na=False)
+            .all()
+        ):
+            raise ValueError("Use one calendar date per session, in YYYY-MM-DD format")
         if (
             dates.isna().any()
             or not dates.is_monotonic_increasing
             or not dates.is_unique
         ):
             raise ValueError("Return dates must be present and strictly increasing")
+        df["date"] = dates
     df["ret"] = ret
     z = NormalDist().inv_cdf(alpha)
     var = np.full(len(df), np.nan)
@@ -81,33 +109,35 @@ def rolling_forecasts(returns_csv, alpha):
     return df
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--csv", required=True)
+    ap.add_argument("--csv", required=True, type=Path)
     ap.add_argument("--alpha", type=float, default=0.99, help="VaR confidence level")
     ap.add_argument("--horizon", type=int, choices=(1,), default=1, help="one session")
     ap.add_argument("--out", type=Path, required=True)
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     try:
-        df = rolling_forecasts(args.csv, args.alpha)
-        n = len(df) - WINDOW
-        if n < 1:
-            raise ValueError(
-                f"Supply {WINDOW} prior returns and at least one observation to score"
+        with stage_report([args.csv], [args.out]) as (paths, _):
+            df = rolling_forecasts(args.csv, args.alpha)
+            n = len(df) - WINDOW
+            if n < 1:
+                raise ValueError(
+                    f"Supply {WINDOW} prior returns and at least one observation to score"
+                )
+            x = int(df["exc"].iloc[WINDOW:].sum())
+            result = {
+                "alpha": args.alpha,
+                "obs": n,
+                "exceptions": x,
+                "kupiec_pvalue": kupiec_pvalue(n, x, args.alpha),
+                "method": "normal-250-sample-sd-v2",
+                "horizon": args.horizon,
+            }
+            paths[args.out].write_text(
+                json.dumps(result, indent=2, allow_nan=False) + "\n"
             )
-        x = int(df["exc"].iloc[WINDOW:].sum())
-        result = {
-            "alpha": args.alpha,
-            "obs": n,
-            "exceptions": x,
-            "kupiec_pvalue": kupiec_pvalue(n, x, args.alpha),
-            "method": "normal-250-sample-sd-v2",
-            "horizon": args.horizon,
-        }
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, ArithmeticError) as error:
         ap.error(str(error))
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     print("Wrote", args.out)
 
 

@@ -215,6 +215,17 @@ PY
 
 export BUILD_DIR BUILD_TYPE TIMESTAMP REPRO_FAST_FLAG SKIP_SLOW_FLAG SKIP_WRDS_FLAG BENCH_MIN_TIME
 
+# A retained run must not overwrite the two timing files and then fail
+# when the report writer encounters a figure from the earlier measurement.
+if [[ "${CLEAN_ARTIFACTS:-1}" != "1" ]]; then
+  for previous in "${BENCH_DIR}"/*; do
+    if [[ -e "${previous}" || -L "${previous}" ]]; then
+      echo "[reproduce] Keep the earlier files in ${BENCH_DIR}. Use a fresh checkout." >&2
+      exit 1
+    fi
+  done
+fi
+
 # Validate the committed snapshot/CURRENT_RESULTS binding before artifact
 # regeneration changes the in-worktree timestamps. The generated summary is
 # validated again by generate_metrics_summary after all producers finish.

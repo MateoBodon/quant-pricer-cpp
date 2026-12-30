@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Check the rolling VaR thresholds, breaches and Python binding in memory."""
 
+import csv
+import datetime
 import io
 import math
+import os
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -14,7 +17,9 @@ import pyquant_pricer as qp
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from report import build_var_plot, main
-from risk_backtest import kupiec_pvalue, rolling_forecasts
+from risk_backtest import kupiec_pvalue
+from risk_backtest import main as summarize
+from risk_backtest import rolling_forecasts
 
 
 def test_var_report():
@@ -105,6 +110,16 @@ def test_coverage_and_inputs():
         except ValueError:
             continue
         raise AssertionError("Accepted out-of-order or duplicate dates")
+    for header, row in (
+        ("ret,ret", "0,-0.1"),
+        ("date,date,ret", "20231201,20231202,0"),
+    ):
+        try:
+            rolling_forecasts(io.StringIO(header + "\n" + row + "\n"), 0.99)
+        except ValueError as error:
+            assert "Duplicate" in str(error)
+        else:
+            raise AssertionError("Accepted two possible return series or calendars")
     flat = rolling_forecasts(io.StringIO("ret\n" + "1\n" * 251), 0.95)
     assert flat["exc"].iloc[-1] == 0  # A tie is not a breach.
 
@@ -138,7 +153,63 @@ def test_report_cli():
         assert chart.read_bytes() == original
 
 
+def test_labelled_forecast():
+    # The first scored loss must not enter its own threshold. An integer
+    # YYYYMMDD column represents dates, not timestamps in nanoseconds.
+    start = datetime.date(2023, 12, 1)
+    dates = [start + datetime.timedelta(days=n) for n in range(252)]
+    rows = "date,ret,label\n" + "".join(
+        f"{d:%Y%m%d},{r},extra\n"
+        for d, r in zip(dates, [0.01, -0.01] * 125 + [-0.03, 0.02])
+    )
+    with TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        src = folder / "returns.csv"
+        png = folder / "risk.png"
+        out = folder / "forecast.csv"
+        src.write_text(rows)
+        args = [
+            "--returns-csv",
+            str(src),
+            "--output-png",
+            str(png),
+            "--observations-csv",
+            str(out),
+        ]
+        with redirect_stdout(io.StringIO()):
+            main(args)
+        with out.open(newline="") as f:
+            daily = list(csv.DictReader(f))
+        assert len(daily) == 2
+        assert set(daily[0]) == {"session", "date", "ret", "loss", "var", "breach"}
+        assert [r["date"] for r in daily] == [d.isoformat() for d in dates[250:]]
+        assert [int(r["session"]) for r in daily] == [250, 251]
+        assert [int(r["breach"]) for r in daily] == [1, 0]
+        assert float(daily[0]["loss"]) == 0.03
+        assert math.isclose(
+            float(daily[0]["var"]), 0.01 * 2.3263478740408408 * math.sqrt(250 / 249)
+        )
+        before = {p.name: p.read_bytes() for p in folder.iterdir()}
+        alias = folder / "also-returns.csv"
+        os.link(src, alias)
+        for target in [src, alias]:
+            for command, opts in [
+                (summarize, ["--csv", str(src), "--out", str(target)]),
+                (main, [*args[:-1], str(target)]),
+            ]:
+                with redirect_stderr(io.StringIO()):
+                    try:
+                        command(opts)
+                    except SystemExit as error:
+                        assert error.code == 2
+                    else:
+                        raise AssertionError("A report replaced the input returns")
+            for f, original in before.items():
+                assert (folder / f).read_bytes() == original
+
+
 if __name__ == "__main__":
     test_var_report()
     test_coverage_and_inputs()
     test_report_cli()
+    test_labelled_forecast()

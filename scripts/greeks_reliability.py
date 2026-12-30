@@ -24,8 +24,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from manifest_utils import ARTIFACTS_ROOT, update_run
+from manifest_utils import ARTIFACTS_ROOT, MANIFEST_PATH, update_run
 from matplotlib.ticker import MaxNLocator, NullLocator
+from report_files import stage_report
 
 
 @dataclass(frozen=True)
@@ -276,7 +277,7 @@ def _parse_args() -> argparse.Namespace:
         nargs="*",
         type=int,
         default=[],
-        help="Path counts of at least two. Overrides the default grid.",
+        help="Distinct path counts of at least two. Overrides the default grid.",
     )
     ap.add_argument(
         "--seed", type=int, default=2024, help="RNG seed for reproducibility."
@@ -306,8 +307,12 @@ def main() -> None:
     counts = list(_path_grid(args))
     if any(n < 2 for n in counts):
         raise SystemExit("At least two paths are needed to estimate a standard error.")
-    if Path(args.output_png).resolve() == Path(args.output_csv).resolve():
-        raise SystemExit("Choose distinct paths for the CSV and figure.")
+    if len(set(counts)) != len(counts):
+        raise SystemExit("Supply each path count only once.")
+    output_csv = Path(args.output_csv)
+    output_png = Path(args.output_png)
+    if output_csv.suffix.lower() != ".csv" or output_png.suffix.lower() != ".png":
+        raise SystemExit("Choose a .csv table and a .png figure.")
     spec = McSpec()
     rng = np.random.default_rng(args.seed)
     rows: list[dict[str, float]] = []
@@ -316,13 +321,32 @@ def main() -> None:
         rows.extend(_summaries(n_paths, samples))
 
     df = pd.DataFrame(rows).sort_values(["greek", "method", "N"], kind="stable")
-    output_csv = Path(args.output_csv)
-    output_csv.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(output_csv, index=False, float_format="%.8f")
+    try:
+        with stage_report(
+            [Path(__file__)],
+            [output_csv, output_png],
+            write_manifest=not args.skip_manifest,
+        ) as (staged, _):
+            df.to_csv(staged[output_csv], index=False, float_format="%.8f")
+            _plot(df, staged[output_png], spec)
+            if not args.skip_manifest:
+                _record(
+                    args,
+                    spec,
+                    counts,
+                    len(df),
+                    output_csv,
+                    output_png,
+                    staged[MANIFEST_PATH],
+                )
+    except (ArithmeticError, ValueError, OSError, RuntimeError) as exc:
+        raise SystemExit(str(exc)) from exc
 
-    output_png = Path(args.output_png)
-    _plot(df, output_png, spec)
+    print(f"Saved Greeks reliability CSV -> {output_csv}")
+    print(f"Saved Greeks reliability figure -> {output_png}")
 
+
+def _record(args, spec, counts, rows, output_csv, output_png, manifest) -> None:
     command = shlex.join([sys.executable] + sys.argv)
     manifest_entry = {
         "command": command,
@@ -333,13 +357,9 @@ def main() -> None:
         "spec": spec.__dict__,
         "output_csv": str(output_csv),
         "output_png": str(output_png),
-        "rows": len(df),
+        "rows": rows,
     }
-    if not args.skip_manifest:
-        update_run("greeks_reliability", manifest_entry)
-
-    print(f"Saved Greeks reliability CSV -> {output_csv}")
-    print(f"Saved Greeks reliability figure -> {output_png}")
+    update_run("greeks_reliability", manifest_entry, staged_path=manifest)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import heston_files
+import manifest_utils
+import report_files
 
 
 class HestonSeries(unittest.TestCase):
@@ -163,7 +164,7 @@ class HestonSeries(unittest.TestCase):
                 with patch.object(
                     sys, "argv", ["check", *map(str, args), "--skip-manifest"]
                 ), patch.object(
-                    heston_files, "MANIFEST_PATH", self.manifest
+                    report_files, "MANIFEST_PATH", self.manifest
                 ), patch.object(
                     single, "calibrate_surface", side_effect=AssertionError
                 ), patch.object(
@@ -223,21 +224,38 @@ class HestonSeries(unittest.TestCase):
                     fit.assert_called_once()
                     self.assertEqual(fit.call_args.args[1], single.CalibrationConfig())
                 self.assertEqual(list(dest.rglob("*.csv")), [])
-                self.assertEqual(list(dest.rglob(".heston-*")), [])
+                self.assertEqual(list(dest.rglob(".report-*")), [])
 
     def test_aliases_and_reserved_manifest_names(self):
         alias = self.root / "other.csv"
         os.link(self.first, alias)
         canonical = self.root / "canonical" / "manifest.json"
         for name in (alias, canonical):
-            with patch.object(heston_files, "ARTIFACTS_ROOT", canonical.parent):
+            with patch.object(report_files, "ARTIFACTS_ROOT", canonical.parent):
                 with self.assertRaises(ValueError):
-                    with heston_files.stage_report([self.first], [name]):
+                    with report_files.stage_report([self.first], [name]):
                         self.fail("An alias reached the writer")
-        with patch.object(heston_files, "MANIFEST_PATH", self.first):
+        with patch.object(report_files, "MANIFEST_PATH", self.first):
             with self.assertRaises(ValueError):
-                with heston_files.stage_report([self.first], [], write_manifest=True):
+                with report_files.stage_report([self.first], [], write_manifest=True):
                     self.fail("The manifest would replace an input")
+
+    def test_relative_manifest_link_cannot_replace_another_file(self):
+        target = self.root / "separate.json"
+        target.write_text('{"flags":"original"}')
+        try:
+            self.manifest.symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest("This account cannot create symlinks")
+        with patch.object(manifest_utils, "REPO_ROOT", self.root), patch.dict(
+            os.environ, QUANT_MANIFEST_PATH=self.manifest.name
+        ):
+            path = manifest_utils._resolve_manifest_path()
+        with patch.object(report_files, "MANIFEST_PATH", path):
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                with report_files.stage_report([], [], write_manifest=True):
+                    self.fail("The link target would be used as the manifest")
+        self.assertEqual(target.read_text(), '{"flags":"original"}')
 
     def test_rollback_on_write_failure(self):
         old = self.root / "first.csv"
@@ -253,9 +271,9 @@ class HestonSeries(unittest.TestCase):
                 raise PermissionError("Chart in use")
             replace(path, destination)
 
-        with patch.object(heston_files.os, "replace", side_effect=fail_last):
+        with patch.object(report_files.os, "replace", side_effect=fail_last):
             with self.assertRaisesRegex(PermissionError, "Chart in use"):
-                with heston_files.stage_report([self.first], [old, added, last]) as (
+                with report_files.stage_report([self.first], [old, added, last]) as (
                     paths,
                     _,
                 ):
@@ -264,13 +282,13 @@ class HestonSeries(unittest.TestCase):
         self.assertEqual(old.read_bytes(), b"original table")
         self.assertEqual(last.read_bytes(), b"previous chart")
         self.assertFalse(added.exists())
-        self.assertEqual(list(self.root.rglob(".heston-*")), [])
+        self.assertEqual(list(self.root.rglob(".report-*")), [])
 
     def test_changed_surface_does_not_replace_report(self):
         out = self.root / "summary.csv"
         out.write_bytes(b"earlier report")
-        with self.assertRaisesRegex(ValueError, "changed during calibration"):
-            with heston_files.stage_report([self.first], [out]) as (paths, _):
+        with self.assertRaisesRegex(ValueError, "changed while preparing the report"):
+            with report_files.stage_report([self.first], [out]) as (paths, _):
                 paths[out].write_bytes(b"new summary")
                 self.first.write_bytes(b"replacement surface")
         self.assertEqual(out.read_bytes(), b"earlier report")

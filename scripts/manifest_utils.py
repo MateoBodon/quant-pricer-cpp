@@ -18,7 +18,9 @@ def _resolve_manifest_path() -> Path:
     if override:
         path = Path(override)
         if not path.is_absolute():
-            return (REPO_ROOT / path).resolve()
+            # Keep the final name intact so the report writer can reject a
+            # symlink before it reads or replaces an unrelated JSON file.
+            return REPO_ROOT / path
         return path
     return ARTIFACTS_ROOT / "manifest.json"
 

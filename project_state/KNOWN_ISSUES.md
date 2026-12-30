@@ -19,6 +19,19 @@ commands:
 
 # Known Issues
 
+## Reports from different runs
+
+An earlier loss summary could overwrite the input CSV if the two
+paths matched. An earlier benchmark could leave a scaling chart
+beside a table with a single thread count. Recover any overwritten
+inputs from a separate copy. Regenerate the [benchmark report](../docs/RUNBOOK.md#timing-the-native-solvers)
+in a fresh directory and compare the raw filenames with the manifest.
+
+Use a separate manifest for each active run. The loss, sampling,
+Greeks, calibration and benchmark commands can restore files
+after an ordinary write error. A crash between file replacements
+or two writers using the same destination can still mix results.
+
 ## Reusing calibration reports
 
 Earlier commands could overwrite an input surface or mix an old

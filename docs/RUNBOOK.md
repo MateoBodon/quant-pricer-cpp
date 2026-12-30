@@ -117,24 +117,38 @@ seed. Changing the team size can change the estimate. The counter
 sampler indexes draws by path, though summation order can still affect
 rounding.
 
-To time the native solvers, use a disposable full checkout with the
-Python dependencies installed. These commands write fresh measurements
-and update the local manifest. Keep the raw timing files private.
-They can include the host name and local paths.
+### Timing the native solvers
+
+A one-thread run has no scaling curve. If you reuse a directory
+from a multithreaded run, an old curve can look like a new result.
+Keep the two timing files, report and manifest together in a fresh
+directory for each run. The following commands print its location.
+
+Use a configured build in a full checkout with the Python dependencies
+installed. Keep the raw files private. They can contain the host name
+and local paths.
 
 ```sh
-cmake --build build --target bench_mc bench_pde -j 1
-mkdir -p build/measurements
-for name in bench_mc bench_pde
-do
-    "build/$name" --benchmark_min_time=0.05s --benchmark_repetitions=1 \
-        --benchmark_out="build/measurements/$name.json" --benchmark_out_format=json
-done
-python scripts/generate_bench_artifacts.py \
-    --mc-json build/measurements/bench_mc.json \
-    --pde-json build/measurements/bench_pde.json \
-    --out-dir build/measurements
+(
+    set -eu
+    cmake --build build --target bench_mc bench_pde -j 1
+    run=$(mktemp -d "$PWD/build/measurements.XXXXXX")
+    printf 'Measurements in %s\n' "$run"
+    export QUANT_MANIFEST_PATH="$run/manifest.json"
+    for name in bench_mc bench_pde
+    do
+        "build/$name" --benchmark_min_time=0.05s --benchmark_repetitions=1 \
+            --benchmark_out="$run/$name.json" --benchmark_out_format=json
+    done
+    python scripts/generate_bench_artifacts.py \
+        --mc-json "$run/bench_mc.json" --pde-json "$run/bench_pde.json" \
+        --out-dir "$run"
+)
 ```
+
+The report writer refuses a directory that already holds benchmark
+tables, charts or other raw runs. If one of the commands fails, keep
+any files it produced and start again in a new directory.
 
 - `bench_mc_pairs.csv` measures antithetic pairs per second on a
   one-step European call. An OpenMP build requests one, two, four
@@ -162,6 +176,8 @@ provide no additional evidence about sampling error.
 
 The following command replaces generated results. Use a disposable
 full checkout with the original reports preserved elsewhere.
+If you set `CLEAN_ARTIFACTS=0`, the driver stops before the build
+when `docs/artifacts/bench` still contains earlier results.
 
 ```sh
 REPRO_FAST=1 WRDS_USE_SAMPLE=1 ./scripts/reproduce_all.sh

@@ -17,6 +17,13 @@ commands:
 
 ## Unreleased regression checks
 
+The [loss report](../docs/Design.md#daily-loss-forecasts) and a
+separate decimal calculation agreed on every breach in the
+[exchange rate check](../docs/agent_runs/20261230_081944_ticket-109_generated-reports/RESULTS.md).
+A replay of two sets of timing files also confirmed that the
+report writer now preserves the first set when asked to reuse
+its directory. The archived measurements below are unchanged.
+
 Reversing the two input files in the [Heston comparison](../data/README.md#fit-several-dates)
 used to change the optimizer’s starting points. On the same machine
 the revised command returned identical estimates in either order.
