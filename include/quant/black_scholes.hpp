@@ -44,6 +44,11 @@ struct Params {
 /// \param T time to expiry (years)
 inline double d1(double S, double K, double r, double q, double sigma, double T) {
     const double vol_sqrt_t = sigma * std::sqrt(T);
+    if (vol_sqrt_t <= 1e-4 && std::abs(S - K) < .5 * K) {
+        // Dividing adjacent prices can round before the logarithm sees their distance.
+        const double m = std::log1p((S - K) / K) + (r - q) * T;
+        return m / vol_sqrt_t + .5 * vol_sqrt_t;
+    }
     return (std::log(S / K) + (r - q + 0.5 * sigma * sigma) * T) / vol_sqrt_t;
 }
 

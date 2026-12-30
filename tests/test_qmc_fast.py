@@ -54,6 +54,29 @@ def main() -> None:
                 f"Missing columns in QMC vs PRNG CSV: {sorted(missing)}"
             )
 
+        if any(row["statistic"] != "projected_standard_deviation" for row in rows):
+            raise AssertionError("The budget rows are projections")
+        with (tmp_dir / "qmc_summary_measurements.csv").open(newline="") as fh:
+            measured = list(csv.DictReader(fh))
+        expected = {
+            (k, m, n)
+            for k in ("call", "asian")
+            for m in ("prng", "qmc")
+            for n in (256, 512, 1024, 2048)
+        }
+        if (
+            len(measured) != len(expected)
+            or {(row["payoff"], row["method"], int(row["paths"])) for row in measured}
+            != expected
+        ):
+            raise AssertionError("The chart needs every measured path count")
+        for row in measured:
+            if int(row["replicates"]) != 6 or not (
+                float(row["sd_price"]) > 0 and float(row["seconds_per_run"]) > 0
+            ):
+                raise AssertionError("Invalid sample count, price spread or timing")
+        if not png_path.is_file():
+            raise AssertionError("The measured dispersion figure is missing")
         manifest = json.loads(manifest_path.read_text())
         qmc_entry = manifest["runs"].get("qmc_vs_prng_equal_time")
         if not qmc_entry:

@@ -191,3 +191,26 @@ TEST(BlackScholesGreeks, PutDeltaRetainsRepresentableTail) {
         EXPECT_LT(probability, density / x);
     }
 }
+
+TEST(BlackScholes, DiscountBeforeFormingAnUnrepresentableForward) {
+    EXPECT_DOUBLE_EQ(call_price(100, 100, 800, 0, 0, 1), 100);
+    EXPECT_DOUBLE_EQ(put_price(100, 100, 800, 0, 0, 1), 0);
+    EXPECT_DOUBLE_EQ(put_price(100, 100, 0, 800, 0, 1), 100);
+}
+
+TEST(BlackScholes, TimeValueBelowOneTick) {
+    // At equal spot and strike the exact call and put are S erf(sigma / sqrt(8)).
+    for (double v : {1e-17, 1e-12, 1e-6, 1e-4}) {
+        const double fair = 100 * std::erf(v / std::sqrt(8.0));
+        EXPECT_NEAR(call_price(100, 100, 0, 0, v, 1), fair, 2e-14 * fair);
+        EXPECT_NEAR(put_price(100, 100, 0, 0, v, 1), fair, 2e-14 * fair);
+    }
+    // Prices from the closed form with 90 decimal digits and the same binary64 inputs.
+    // At this scale the next representable strike is two price units higher.
+    constexpr double s = 1e16;
+    EXPECT_NEAR(call_price(s, s + 2, 0, 0, 2e-16, 1), .16663094117537264, 3e-15);
+    EXPECT_NEAR(put_price(s, s + 2, 0, 0, 2e-16, 1), 2.1666309411753726, 3e-15);
+    EXPECT_NEAR(call_price(s, s + 2, 0, 0, 1e-17, 1), 1.3700124947296747e-91, 3e-103);
+    const double d = .5 * std::erfc(1 / std::sqrt(2.0));
+    EXPECT_NEAR(delta_call(s, s + 2, 0, 0, 2e-16, 1), d, 1e-14);
+}

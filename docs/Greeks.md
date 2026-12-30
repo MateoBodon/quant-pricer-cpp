@@ -61,18 +61,38 @@ Mixed               D × Z / (S σ √T) − D / S
 ```
 
 Python exposes `gamma_lrm` and `gamma_mixed`. The CLI retains the JSON
-key `gamma_pathwise` for the mixed estimate. Compare uncertainty on
-the same contract before choosing an estimator.
+key `gamma_pathwise` for the mixed estimate. The
+[gamma comparison](../scripts/greeks_variance.py) gives both
+estimators the same antithetic pairs. Its vertical axis measures
+the standard error of the price sensitivity.
 
-**Theta.** Reuse the same normal draw at a shorter maturity. The step
-in years is `max(0.0001, 0.001 T)`. If the maturity is no longer than
-that step the implementation reports zero. For such a short tenor use
-the analytic formula or reprice directly.
+**Theta.** Calendar time advances as the remaining maturity shrinks.
+Hold the draw fixed and differentiate the discounted payoff with respect
+to time remaining, then reverse the sign. An out-of-the-money path
+contributes zero. For a call that finishes in the money, the contribution
+with dividend yield `q` and strike `K` is
+
+```text
+exp(−rT) × [X × (q + σ² / 2 − σ Z / (2 √T)) − r K]
+```
+
+The distinction matters close to expiry. An at-the-money call with
+spot and strike 100, zero rates and dividends, 20% annual volatility
+and 0.0001 years left has [analytic theta](../src/black_scholes.cpp)
+of about −399 per year. That is an instantaneous rate. The option is
+worth only about 0.08, so multiplying theta by a whole day would give
+a loss larger than the premium.
 
 Antithetic sampling averages the two estimates in a pair before
 accumulating statistics. With term structures, the Greek engine uses
 effective rates and volatility derived from integrals over the term.
-These sensitivities do not describe bumps to individual curve nodes.
+The reported theta holds those effective coefficients fixed. To
+measure a calendar roll of a dated curve or a bump to one node,
+reprice with the changed schedule.
+
+The CLI computes Greeks with pseudorandom draws even when the price
+comes from a Sobol run. Check `greeks_sampler` and `greeks_rng`
+separately from the price settings.
 
 <a name="american-greeks"></a>
 

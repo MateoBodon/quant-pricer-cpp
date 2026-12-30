@@ -2,175 +2,125 @@
 #include "quant/barrier.hpp"
 #include "quant/mc.hpp"
 #include "quant/mc_barrier.hpp"
+#include "quant/stats.hpp"
+
 #include <benchmark/benchmark.h>
+#include <cmath>
+#include <cstdint>
 
 #ifdef QUANT_HAS_OPENMP
 #include <omp.h>
 #endif
 
-static void BM_MC_PathsPerSecond(benchmark::State& state) {
-    const int threads = static_cast<int>(state.range(0));
-    quant::mc::McParams mp{.spot = 100.0,
-                           .strike = 100.0,
-                           .rate = 0.02,
-                           .dividend = 0.0,
-                           .vol = 0.2,
-                           .time = 1.0,
-                           .num_paths = static_cast<std::uint64_t>(1'000'000),
-                           .seed = 2024,
-                           .antithetic = true,
-                           .control_variate = true,
-                           .qmc = quant::mc::McParams::Qmc::None,
-                           .bridge = quant::mc::McParams::Bridge::None,
-                           .num_steps = 1};
+namespace {
+using Params = quant::mc::McParams;
+using quant::stats::Welford;
+
+struct ThreadLimit {
 #ifdef QUANT_HAS_OPENMP
-    omp_set_num_threads(threads);
+    int prior = omp_get_max_threads();
+    int dynamic = omp_get_dynamic();
+    explicit ThreadLimit(int n) {
+        omp_set_dynamic(0);
+        omp_set_num_threads(n);
+    }
+    ~ThreadLimit() {
+        omp_set_num_threads(prior);
+        omp_set_dynamic(dynamic);
+    }
 #else
-    (void)threads;
+    explicit ThreadLimit(int) {}
 #endif
+};
+
+void throughput(benchmark::State& state) {
+    const int threads = static_cast<int>(state.range(0));
+    const ThreadLimit scope(threads);
+#ifdef QUANT_HAS_OPENMP
+    int team = 0;
+#pragma omp parallel
+    {
+#pragma omp single
+        team = omp_get_num_threads();
+    }
+    if (team != threads) {
+        state.SkipWithError("OpenMP team size differs from requested thread count");
+        return;
+    }
+#endif
+    Params p{100, 100, .02, 0, .2, 1, 1'000'000, 2024, true, true};
     for (auto _ : state) {
-        auto res = quant::mc::price_european_call(mp);
+        auto res = quant::mc::price_european_call(p);
         benchmark::DoNotOptimize(res.estimate.value);
     }
-    state.counters["paths/s"] =
-        benchmark::Counter(static_cast<double>(mp.num_paths), benchmark::Counter::kIsIterationInvariantRate);
+    state.counters["pairs"] = static_cast<double>(p.num_paths);
+    state.counters["pairs/s"] =
+        benchmark::Counter(static_cast<double>(p.num_paths), benchmark::Counter::kIsIterationInvariantRate);
 }
 
-static void BM_MC_Rmse_PRNG(benchmark::State& state) {
-    quant::mc::McParams mp{.spot = 100.0,
-                           .strike = 100.0,
-                           .rate = 0.03,
-                           .dividend = 0.0,
-                           .vol = 0.2,
-                           .time = 1.0,
-                           .num_paths = static_cast<std::uint64_t>(400'000),
-                           .seed = 4242,
-                           .antithetic = true,
-                           .control_variate = true,
-                           .qmc = quant::mc::McParams::Qmc::None,
-                           .bridge = quant::mc::McParams::Bridge::None,
-                           .num_steps = 1};
-    quant::mc::McResult last{};
-    for (auto _ : state) {
-        last = quant::mc::price_european_call(mp);
-        benchmark::DoNotOptimize(last.estimate.value);
+// A timed iteration prices one contract from 16 independent runs. Seeds are fixed
+// across Google Benchmark iterations. Only runs within an iteration enter the error.
+constexpr std::uint64_t pairs = 4096;
+constexpr int runs = 16;
+
+enum class Payoff { European, Asian, Barrier };
+
+double price(Payoff contract, bool sobol, std::uint64_t seed, int steps) {
+    if (contract == Payoff::Asian) {
+        quant::asian::McParams asian{100, 100, .02, 0, .20, 1, pairs, seed, steps};
+        asian.qmc = sobol ? quant::asian::Qmc::SobolScrambled : quant::asian::Qmc::None;
+        return quant::asian::price_mc(asian).value;
     }
-    state.counters["std_error"] = last.estimate.std_error;
-}
-
-static void BM_MC_Rmse_QMC(benchmark::State& state) {
-    quant::mc::McParams mp{.spot = 100.0,
-                           .strike = 100.0,
-                           .rate = 0.03,
-                           .dividend = 0.0,
-                           .vol = 0.2,
-                           .time = 1.0,
-                           .num_paths = static_cast<std::uint64_t>(400'000),
-                           .seed = 4242,
-                           .antithetic = true,
-                           .control_variate = true,
-                           .qmc = quant::mc::McParams::Qmc::Sobol,
-                           .bridge = quant::mc::McParams::Bridge::BrownianBridge,
-                           .num_steps = 64};
-    quant::mc::McResult last{};
-    for (auto _ : state) {
-        last = quant::mc::price_european_call(mp);
-        benchmark::DoNotOptimize(last.estimate.value);
+    const bool barrier = contract == Payoff::Barrier;
+    Params p{100, 100, barrier ? .02 : .03, 0, barrier ? .25 : .20, 1, pairs, seed, true, !barrier};
+    p.qmc = sobol ? Params::Qmc::SobolScrambled : Params::Qmc::None;
+    p.num_steps = steps;
+    if (barrier) {
+        p.bridge = Params::Bridge::BrownianBridge;
+        const quant::BarrierSpec spec{quant::BarrierType::DownOut, 80, 0};
+        return quant::mc::price_barrier_option(p, p.strike, quant::OptionType::Call, spec).estimate.value;
     }
-    state.counters["std_error"] = last.estimate.std_error;
+    return quant::mc::price_european_call(p).estimate.value;
 }
 
-BENCHMARK(BM_MC_PathsPerSecond)->Arg(1)->Arg(2)->Arg(4)->Arg(8);
-BENCHMARK(BM_MC_Rmse_PRNG);
-BENCHMARK(BM_MC_Rmse_QMC);
-
-static quant::asian::McParams make_asian_params(quant::asian::Qmc mode) {
-    const bool use_qmc = mode != quant::asian::Qmc::None;
-    const std::uint64_t paths = use_qmc ? 520'000 : 450'000;
-    const std::uint32_t steps = use_qmc ? 24u : 64u;
-    return quant::asian::McParams{.spot = 100.0,
-                                  .strike = 100.0,
-                                  .rate = 0.02,
-                                  .dividend = 0.0,
-                                  .vol = 0.2,
-                                  .time = 1.0,
-                                  .num_paths = paths,
-                                  .seed = 2025,
-                                  .num_steps = static_cast<int>(steps),
-                                  .antithetic = true,
-                                  .use_geometric_cv = true,
-                                  .payoff = quant::asian::Payoff::FixedStrike,
-                                  .avg = quant::asian::Average::Arithmetic,
-                                  .qmc = mode};
-}
-
-static void BM_MC_EqualTime_Asian_PRNG(benchmark::State& state) {
-    auto params = make_asian_params(quant::asian::Qmc::None);
-    quant::asian::McStatistic last{};
+void replicated(benchmark::State& state, Payoff contract, bool sobol) {
+    const ThreadLimit scope(1);
+    const int steps = contract == Payoff::Asian ? 64 : contract == Payoff::Barrier ? 32 : 1;
+    Welford estimates;
     for (auto _ : state) {
-        last = quant::asian::price_mc(params);
-        benchmark::DoNotOptimize(last.value);
+        estimates = {};
+        for (int run = 1; run <= runs; ++run) {
+            double value = price(contract, sobol, static_cast<std::uint64_t>(run), steps);
+            benchmark::DoNotOptimize(value);
+            estimates.add(value);
+        }
     }
-    state.counters["std_error"] = last.std_error;
+    state.counters["price"] = estimates.mean;
+    state.counters["std_error"] = std::sqrt(estimates.variance() / runs);
+    state.counters["runs"] = runs;
+    state.counters["pairs_per_run"] = pairs;
+    state.counters["steps"] = steps;
 }
 
-static void BM_MC_EqualTime_Asian_QMC(benchmark::State& state) {
-    auto params = make_asian_params(quant::asian::Qmc::SobolScrambled);
-    quant::asian::McStatistic last{};
-    for (auto _ : state) {
-        last = quant::asian::price_mc(params);
-        benchmark::DoNotOptimize(last.value);
-    }
-    state.counters["std_error"] = last.std_error;
-}
-
-static quant::mc::McParams make_barrier_params(quant::mc::McParams::Qmc mode) {
-    const bool use_qmc = mode != quant::mc::McParams::Qmc::None;
-    const std::uint64_t paths = use_qmc ? 300'000 : 320'000;
-    const std::uint32_t steps = use_qmc ? 20u : 32u;
-    quant::mc::McParams params{.spot = 100.0,
-                               .strike = 100.0,
-                               .rate = 0.02,
-                               .dividend = 0.0,
-                               .vol = 0.25,
-                               .time = 1.0,
-                               .num_paths = paths,
-                               .seed = 1337,
-                               .antithetic = true,
-                               .control_variate = true,
-                               .rng = quant::rng::Mode::Counter,
-                               .qmc = mode,
-                               .bridge = use_qmc ? quant::mc::McParams::Bridge::BrownianBridge
-                                                 : quant::mc::McParams::Bridge::None,
-                               .num_steps = static_cast<int>(steps)};
-    return params;
-}
-
-static void BM_MC_EqualTime_Barrier_PRNG(benchmark::State& state) {
-    auto params = make_barrier_params(quant::mc::McParams::Qmc::None);
-    quant::BarrierSpec spec{quant::BarrierType::DownOut, 80.0, 0.0};
-    quant::mc::McResult last{};
-    for (auto _ : state) {
-        last = quant::mc::price_barrier_option(params, params.strike, quant::OptionType::Call, spec);
-        benchmark::DoNotOptimize(last.estimate.value);
-    }
-    state.counters["std_error"] = last.estimate.std_error;
-}
-
-static void BM_MC_EqualTime_Barrier_QMC(benchmark::State& state) {
-    auto params = make_barrier_params(quant::mc::McParams::Qmc::SobolScrambled);
-    quant::BarrierSpec spec{quant::BarrierType::DownOut, 80.0, 0.0};
-    quant::mc::McResult last{};
-    for (auto _ : state) {
-        last = quant::mc::price_barrier_option(params, params.strike, quant::OptionType::Call, spec);
-        benchmark::DoNotOptimize(last.estimate.value);
-    }
-    state.counters["std_error"] = last.estimate.std_error;
-}
-
-BENCHMARK(BM_MC_EqualTime_Asian_PRNG)->Name("BM_MC_EqualTime/Asian/PRNG");
-BENCHMARK(BM_MC_EqualTime_Asian_QMC)->Name("BM_MC_EqualTime/Asian/QMC");
-BENCHMARK(BM_MC_EqualTime_Barrier_PRNG)->Name("BM_MC_EqualTime/Barrier/PRNG");
-BENCHMARK(BM_MC_EqualTime_Barrier_QMC)->Name("BM_MC_EqualTime/Barrier/QMC");
+BENCHMARK(throughput)
+    ->Name("MC/Pairs")
+    ->Arg(1)
+#ifdef QUANT_HAS_OPENMP
+    ->Arg(2)
+    ->Arg(4)
+    ->Arg(8)
+#endif
+    ->UseRealTime();
+BENCHMARK_CAPTURE(replicated, European_PRNG, Payoff::European, false)
+    ->Name("MC/European/PRNG")
+    ->UseRealTime();
+BENCHMARK_CAPTURE(replicated, European_Sobol, Payoff::European, true)
+    ->Name("MC/European/Sobol")
+    ->UseRealTime();
+BENCHMARK_CAPTURE(replicated, Asian_PRNG, Payoff::Asian, false)->Name("MC/Asian/PRNG")->UseRealTime();
+BENCHMARK_CAPTURE(replicated, Asian_Sobol, Payoff::Asian, true)->Name("MC/Asian/Sobol")->UseRealTime();
+BENCHMARK_CAPTURE(replicated, Barrier_PRNG, Payoff::Barrier, false)->Name("MC/Barrier/PRNG")->UseRealTime();
+BENCHMARK_CAPTURE(replicated, Barrier_Sobol, Payoff::Barrier, true)->Name("MC/Barrier/Sobol")->UseRealTime();
+} // namespace
 
 BENCHMARK_MAIN();

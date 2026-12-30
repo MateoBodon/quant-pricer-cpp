@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Check the rolling VaR thresholds, breaches and Python binding in memory."""
+
+import io
+import math
+import sys
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+import matplotlib.pyplot as plt
+import pyquant_pricer as qp
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from report import build_var_plot
+from risk_backtest import kupiec_pvalue, rolling_forecasts
+
+
+def test_var_report():
+    # After 250 alternating returns the mean is zero and the sample variance is 250/249.
+    # The first loss of 2 breaches the 95% threshold but stays below the 99% threshold.
+    for alpha, label, z, hits in (
+        (0.95, "95%", 1.6448536269514722, [1, 0, 1, 0, 0]),
+        (0.99, "99%", 2.3263478740408408, [0, 0, 1, 0, 0]),
+        (0.99999999, "99.999999%", 5.612001243305505, [0, 0, 0, 0, 0]),
+    ):
+        returns = io.StringIO("ret\n" + "1\n-1\n" * 125 + "-2\n0\n-3\n0\n1\n")
+        output = io.StringIO()
+        axes = []
+
+        def inspect_plot(*args, **kwargs):
+            axes.append(plt.gca())
+
+        with patch.object(plt, "savefig", inspect_plot), redirect_stdout(output):
+            build_var_plot(returns, "unused.png", alpha)
+        line = axes[0].lines[0]
+        assert list(line.get_xdata()) == list(range(250, 255))
+        assert math.isclose(line.get_ydata()[0], z * math.sqrt(250 / 249))
+        assert line.get_label() == f"{label} VaR"
+        assert f"{label} VaR" in output.getvalue()
+        markers = axes[0].collections[0].get_offsets()
+        assert list(markers[:, 0]) == [250 + i for i, hit in enumerate(hits) if hit]
+        expected = qp.kupiec_christoffersen(hits, alpha)
+        for name, p in (
+            ("frequency", expected.p_pof),
+            ("independence", expected.p_ind),
+            ("combined", expected.p_cc),
+        ):
+            assert f"{name} p={p:.3g}" in output.getvalue()
+
+
+def test_coverage_and_inputs():
+    assert qp.coverage_uses_confidence_v2 is True
+    assert math.isclose(
+        qp.kupiec_christoffersen([0, 0], 0.99).lr_pof, -4 * math.log(0.99)
+    )
+    with patch.object(qp, "coverage_uses_confidence_v2", False), patch.object(
+        plt, "savefig"
+    ) as output:
+        try:
+            build_var_plot(io.StringIO("ret\n" + "0\n" * 252), "unused.png")
+        except RuntimeError as e:
+            assert "Rebuild pyquant_pricer" in str(e)
+        else:
+            raise AssertionError("Accepted the old confidence convention")
+        output.assert_not_called()
+    tail = qp.var_cvar_from_pnl([-10, -2] + [1] * 8, 0.9)
+    assert tail.var == 2 and tail.cvar == 10
+    # Independent check by integrating equal-probability bins of the empirical quantile.
+    for pnl in ([-100] + [0] * 99, [-10, -2, -2, 1, 1], [2], [-8, -4, -4, -4]):
+        losses = sorted(-amount for amount in pnl)
+        for alpha in (0.01, 0.25, 0.5, 0.625, 0.85, 0.9, 0.99):
+            cutoff = alpha * len(losses)
+            weight = [max(0.0, i + 1 - max(i, cutoff)) for i in range(len(losses))]
+            actual = qp.var_cvar_from_pnl(pnl, alpha)
+            assert actual.var == losses[math.ceil(cutoff) - 1]
+            expected = math.fsum(w * x for w, x in zip(weight, losses)) / sum(weight)
+            assert math.isclose(actual.cvar, expected, rel_tol=1e-13, abs_tol=1e-13)
+    for alpha in (0.95, 0.99, 0.25):
+        for count in range(101):
+            hits = [1] * count + [0] * (100 - count)
+            expected = qp.kupiec_christoffersen(hits, alpha)
+            assert math.isclose(
+                kupiec_pvalue(100, count, alpha), expected.p_pof, rel_tol=5e-12
+            )
+    assert math.isclose(kupiec_pvalue(100, 5, 0.95), 1.0)
+    assert math.isclose(
+        kupiec_pvalue(100, 0, 0.99), math.erfc(math.sqrt(-100 * math.log(0.99)))
+    )
+    for bad in ("", "inf", "-inf", "nan", "not-a-return"):
+        rows = "ret\n" + "1\n-1\n" * 125 + f"-5\n{bad}\n-9\n-10\n"
+        with patch.object(plt, "savefig") as save:
+            try:
+                build_var_plot(io.StringIO(rows), "unused.png")
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"Accepted invalid return {bad!r}")
+            save.assert_not_called()
+    for dates in [["2020-01-02", "2020-01-01"], ["2020-01-01"] * 2]:
+        rows = "date,ret\n" + "".join(f"{d},0\n" for d in dates)
+        try:
+            rolling_forecasts(io.StringIO(rows), 0.99)
+        except ValueError:
+            continue
+        raise AssertionError("Accepted out-of-order or duplicate dates")
+    flat = rolling_forecasts(io.StringIO("ret\n" + "1\n" * 251), 0.95)
+    assert flat["exc"].iloc[-1] == 0  # A tie is not a breach.
+
+
+if __name__ == "__main__":
+    test_var_report()
+    test_coverage_and_inputs()

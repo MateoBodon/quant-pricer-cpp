@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -103,6 +104,57 @@ def assert_between(value: float, low: float, high: float, msg: str) -> None:
         raise AssertionError(f"{msg}: {value} not in [{low}, {high}]")
 
 
+def smoke_lookback_contracts(cli: Path) -> None:
+    one = (
+        "lookback",
+        "fixed",
+        "call",
+        "100",
+        "95",
+        "0",
+        "0",
+        ".2",
+        "1",
+        "64",
+        "1",
+        "101",
+    )
+    result = run_cli_json(cli, *one)
+    plain = run_cli_plain(cli, *one)
+    assert math.isclose(float(plain.split()[0]), result["price"], rel_tol=1e-5)
+    assert result["std_error"] > 0
+    radius = 1.959963984540054 * result["std_error"]
+    for key, sign in (("ci_low", -1), ("ci_high", 1)):
+        assert math.isclose(result[key], result["price"] + sign * radius, rel_tol=1e-12)
+
+    # At expiry, spot is the only observation and the floating payoff is zero.
+    for kind, value in (("fixed", 5), ("float", 0)):
+        args = list(one)
+        args[1] = kind
+        args[8] = "0"
+        expired = run_cli_json(cli, *args)
+        assert expired["price"] == value and expired["std_error"] == 0
+
+    for index, token in (
+        (1, "other"),
+        (2, "other"),
+        (3, "nan"),
+        (7, "-0.2"),
+        (8, "-1"),
+        (9, "-1"),
+        (9, "0"),
+        (9, "1"),
+        (10, "0"),
+        (11, "1.5"),
+    ):
+        args = list(one)
+        args[index] = token
+        bad = subprocess.run(
+            [str(cli), *args, "--json"], capture_output=True, text=True, timeout=5
+        )
+        assert bad.returncode > 0 and bad.stderr and not bad.stdout, args
+
+
 def smoke_american_contracts(cli: Path) -> None:
     # Parse directly so a skipped regression must emit a JSON null.
     def reject_constant(token: str) -> None:
@@ -162,6 +214,194 @@ def smoke_american_contracts(cli: Path) -> None:
             text=True,
         )
         assert bad.returncode > 0 and bad.stderr and not bad.stdout, tail
+
+
+def smoke_asian_contracts(cli: Path) -> None:
+    one = (
+        "asian",
+        "arith",
+        "fixed",
+        "100",
+        "100",
+        "0",
+        "0",
+        ".2",
+        "1",
+        "64",
+        "1",
+        "17",
+    )
+    exact = bs_call_price(100, 100, 0, 0, 0.2, 1)
+    # A complete positional call needs neither an optional flag nor a second --json.
+    result = run_cli_json(cli, *one)
+    assert math.isclose(result["price"], exact, rel_tol=1e-12)
+    assert result["std_error"] == 0
+    assert math.isclose(float(run_cli_plain(cli, *one).split()[0]), exact, rel_tol=1e-5)
+    assert run_cli_json(cli, *one, "--no_cv")["std_error"] > 0
+
+    # A deterministic rising path gives different arithmetic and geometric payoffs.
+    tail = ("100", "100", str(2 * math.log(1.25)), "0", "0", "1", "4", "2", "17")
+    for avg, mean in (("arith", 140.625), ("geom", math.sqrt(125 * 156.25))):
+        fixed = run_cli_json(cli, "asian", avg, "fixed", *tail)
+        floating = run_cli_json(cli, "asian", avg, "float", *tail)
+        assert math.isclose(fixed["price"], 0.64 * (mean - 100), rel_tol=1e-12)
+        assert math.isclose(floating["price"], 0.64 * (156.25 - mean), rel_tol=1e-12)
+
+    for index, token in (
+        (1, "bad"),
+        (2, "bad"),
+        (3, "nan"),
+        (9, "-1"),
+        (10, "0"),
+        (11, "1.5"),
+    ):
+        args = list(one)
+        args[index] = token
+        bad = subprocess.run(
+            [str(cli), *args, "--json"], capture_output=True, text=True, timeout=5
+        )
+        assert bad.returncode > 0 and bad.stderr and not bad.stdout, args
+
+
+def smoke_pcg_workers(cli: Path) -> None:
+    # Force a one-worker team even when the CLI requests four. The serial
+    # build ignores the request and has a configured maximum of one.
+    env = dict(os.environ, OMP_THREAD_LIMIT="1", OMP_DYNAMIC="FALSE")
+
+    def run(contract: str, seed: int, threads: int = 1) -> dict:
+        args = contract.format(seed=seed).split()
+        cmd = [str(cli), *args, "--rng=pcg64", f"--threads={threads}", "--json"]
+        result = json.loads(
+            subprocess.check_output(cmd, env=env, stderr=subprocess.PIPE)
+        )
+        assert result.pop("threads") in (1, threads)
+        assert result["actual_threads"] == 1
+        if "--greeks" in args:
+            assert result["greeks_actual_threads"] == 1
+        return result
+
+    call = "mc 100 100 0 0 .2 1 64 {seed} 1 none none 1 --greeks"
+    barrier = "barrier mc call down out 100 100 95 0 0 0 .2 1 64 {seed} 1 none none 4"
+    for contract in (call, barrier):
+        assert run(contract, 17, 4) == run(contract, 17)
+
+    # With one worker, zero selects the historical serial seed for each engine.
+    zero = run(call, 0)
+    assert zero["price"] == run(call, 0x9E3779B97F4A7C15)["price"]
+    assert zero["greeks"] == run(call, 0x517CC1B727220A95)["greeks"]
+    assert run(barrier, 0)["price"] == run(barrier, 0x517CC1B727220A95)["price"]
+
+    exact = run_cli_json(cli, *"mc 100 100 0 0 0 1 64 17 1 none none 1".split())
+    assert exact["actual_threads"] == 0
+
+
+def smoke_sobol_contracts(cli: Path) -> None:
+    vanilla = (
+        "mc",
+        "100",
+        "100",
+        "0",
+        "0",
+        ".2",
+        "1",
+        "4096",
+        "17",
+        "1",
+        "sobol",
+        "none",
+        "64",
+        "--no_cv",
+        "--threads=1",
+    )
+    barrier = (
+        "barrier",
+        "mc",
+        "call",
+        "down",
+        "out",
+        "100",
+        "100",
+        "95",
+        "0",
+        "0",
+        "0",
+        ".2",
+        "1",
+        "4096",
+        "17",
+        "1",
+        "sobol",
+        "bb",
+        "32",
+        "--threads=1",
+    )
+
+    def strict(*args: str) -> dict:
+        def invalid(token: str) -> None:
+            raise AssertionError(f"Invalid JSON number {token}")
+
+        return json.loads(run_cli_plain(cli, *args, "--json"), parse_constant=invalid)
+
+    for contract in (vanilla, barrier):
+        fixed = strict(*contract)
+        assert fixed["digital_shift_seed"] == str(0x9E3779B97F4A7C15)
+        assert fixed["control_variate"] is False
+        assert 0 < fixed["price"] < 100
+        assert fixed["sampler"] == fixed["rng"] == "sobol"
+        assert all(fixed[field] is None for field in ("std_error", "ci_low", "ci_high"))
+        note = run_cli_plain(cli, *contract, "--ci")
+        assert "no confidence interval" in note and "nan" not in note.lower()
+        shifted = strict(*contract, "--sampler=sobol_scrambled")
+        assert shifted["digital_shift_seed"] == "17"
+        assert shifted["price"] != fixed["price"] and shifted["std_error"] is None
+    report = strict(*vanilla, "--greeks", "--rng=mt19937")
+    assert abs(report["price"] - bs_call_price(100, 100, 0, 0, 0.2, 1)) < 0.25
+    assert report["greeks_sampler"] == "prng" and report["greeks_rng"] == "pcg64"
+    assert report["greeks"]["delta"]["std_error"] > 0
+    prng = strict(*vanilla, "--sampler=none", "--rng=pcg64")
+    assert prng["rng"] == "pcg64" and prng["std_error"] > 0
+    assert "digital_shift_seed" not in prng
+
+    for contract, index, value in (
+        (vanilla, 1, "nan"),
+        (vanilla, 7, "-1"),
+        (vanilla, 7, "0"),
+        (vanilla, 8, "1e3"),
+        (vanilla, 9, "2"),
+        (vanilla, 12, "65"),
+        (vanilla, -1, "--threads=0"),
+        (barrier, 7, "inf"),
+        (barrier, 13, "-1"),
+        (barrier, 15, "yes"),
+        (barrier, 18, "33"),
+        (barrier, -1, "--steps=2x"),
+    ):
+        bad = list(contract)
+        bad[index] = value
+        proc = subprocess.run(
+            [str(cli), *bad, "--json"], capture_output=True, text=True, timeout=10
+        )
+        assert proc.returncode > 0 and proc.stderr and not proc.stdout, bad
+    asian = [
+        "asian",
+        "arith",
+        "fixed",
+        "100",
+        "100",
+        "0",
+        "0",
+        ".2",
+        "1",
+        "1",
+        "2",
+        "17",
+    ]
+    proc = subprocess.run(
+        [str(cli), *asian, "--json"], capture_output=True, text=True, timeout=10
+    )
+    assert proc.returncode > 0 and proc.stderr and not proc.stdout
+    asian[-2] = "1"
+    assert strict(*asian)["std_error"] == 0
 
 
 def smoke_cli(cli: Path) -> None:
@@ -409,6 +649,10 @@ def smoke_cli(cli: Path) -> None:
         digital_json["price"], expected_digital, 5e-4, "Digital price mismatch"
     )
 
+    smoke_asian_contracts(cli)
+    smoke_pcg_workers(cli)
+    smoke_sobol_contracts(cli)
+
     # Asian + lookback
     asian_json = run_cli_json(
         cli,
@@ -444,6 +688,7 @@ def smoke_cli(cli: Path) -> None:
         "--no_anti",
     )
     assert lookback_json["price"] > 0.0
+    smoke_lookback_contracts(cli)
 
     # Heston analytic + MC
     heston_args: List[str] = [
@@ -501,6 +746,46 @@ def smoke_cli(cli: Path) -> None:
     )
     assert risk_json["var"] > 0.0
     assert risk_json["cvar"] > risk_json["var"]
+    risk = ["risk", "gbm", "100", "0", ".2", "1", "1", "64", "17", ".99"]
+    for i, token in (
+        (7, "0"),
+        (7, "-2"),
+        (8, "3.1"),
+        (4, "-1"),
+        (3, "nan"),
+        (9, "0"),
+        (9, "1"),
+        (9, ""),
+    ):
+        bad = risk.copy()
+        if token:
+            bad[i] = token
+            bad.append("--json")
+        else:
+            bad.pop()
+        proc = subprocess.run(
+            [str(cli), *bad], capture_output=True, text=True, timeout=10
+        )
+        assert proc.returncode > 0 and proc.stderr and not proc.stdout, bad
+    short = run_cli_json(
+        cli,
+        "mc",
+        "100",
+        "100",
+        "0",
+        "0",
+        ".2",
+        ".0001",
+        "8192",
+        "17",
+        "1",
+        "none",
+        "--greeks",
+    )
+    theta = short["greeks"]["theta"]
+    reference = -100 * 0.2 * math.exp(-0.5e-6) / (2 * 0.01 * math.sqrt(2 * math.pi))
+    assert theta["std_error"] > 0
+    assert abs(theta["value"] - reference) < 5 * theta["std_error"]
 
 
 def main(argv: Iterable[str] | None = None) -> None:

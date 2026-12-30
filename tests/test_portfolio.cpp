@@ -97,3 +97,10 @@ TEST(PortfolioRisk, InvalidInputsFailClosed) {
     EXPECT_THROW(quant::portfolio::scenario_pnl({call()}, {{0.0, 0.0, 0.0, 0.0, -0.01}}, false),
                  std::invalid_argument);
 }
+
+TEST(PortfolioRisk, TimeValueBelowOneTick) {
+    const VanillaPosition v{OptionType::Call, 1., 1e16, 1e16 + 2, 0., 0., 2e-16, 1.};
+    const auto result = quant::portfolio::price_risk({v});
+    EXPECT_NEAR(result.totals.value, .16663094117537264, 3e-15);
+    EXPECT_NEAR(result.totals.delta, .5 * std::erfc(1 / std::sqrt(2.)), 1e-14);
+}

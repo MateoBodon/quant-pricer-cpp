@@ -1,9 +1,22 @@
 #include "quant/black_scholes.hpp"
+#include "lognormal.hpp"
 #include <algorithm>
 #include <limits>
 
 namespace quant::bs {
 namespace {
+
+// A finite present value may have an unrepresentable terminal forward.
+// Keep the same exercise boundary as the zero-volatility Greeks at an exact tie.
+double deterministic_price(double S, double K, double r, double q, double T, bool call) {
+    const double forward = S * std::exp((r - q) * T);
+    const double discount = std::exp(-r * T);
+    if (std::isnormal(forward) && std::isnormal(discount))
+        return discount * std::max(call ? forward - K : K - forward, 0.0);
+    const double stock = S * std::exp(-q * T);
+    const double strike = K * discount;
+    return std::max(call ? stock - strike : strike - stock, 0.0);
+}
 
 // Match the deterministic price's exercise condition. At the kink take the
 // midpoint of the one-sided slopes, also the positive-volatility limit.
@@ -79,10 +92,13 @@ double call_price(double S, double K, double r, double q, double sigma, double T
         return std::max(0.0, S - K);
     }
     if (sigma <= 0.0) {
-        // Deterministic forward price under r, q
-        const double forward = S * std::exp((r - q) * T);
-        const double df_r = std::exp(-r * T);
-        return df_r * std::max(0.0, forward - K);
+        return deterministic_price(S, K, r, q, T, true);
+    }
+    const double width = sigma * std::sqrt(T);
+    if (width <= lognormal::narrow_width && S > 0 && K > 0) {
+        const double m = lognormal::log_ratio(S, K) + (r - q) * T;
+        if (std::abs(m) < .5)
+            return lognormal::narrow_price(K * std::exp(-r * T), m, width, true);
     }
     const double d1v = d1(S, K, r, q, sigma, T);
     const double d2v = d2(d1v, sigma, T);
@@ -96,9 +112,13 @@ double put_price(double S, double K, double r, double q, double sigma, double T)
         return std::max(0.0, K - S);
     }
     if (sigma <= 0.0) {
-        const double forward = S * std::exp((r - q) * T);
-        const double df_r = std::exp(-r * T);
-        return df_r * std::max(0.0, K - forward);
+        return deterministic_price(S, K, r, q, T, false);
+    }
+    const double width = sigma * std::sqrt(T);
+    if (width <= lognormal::narrow_width && S > 0 && K > 0) {
+        const double m = lognormal::log_ratio(S, K) + (r - q) * T;
+        if (std::abs(m) < .5)
+            return lognormal::narrow_price(K * std::exp(-r * T), m, width, false);
     }
     const double d1v = d1(S, K, r, q, sigma, T);
     const double d2v = d2(d1v, sigma, T);

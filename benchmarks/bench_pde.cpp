@@ -50,7 +50,12 @@ static void BM_PSOR_Iterations(benchmark::State& state) {
         last = quant::american::price_psor(params);
         benchmark::DoNotOptimize(last.price);
     }
-    state.counters["iterations"] = static_cast<double>(last.total_iterations);
+    if (!last.converged) {
+        state.SkipWithError("PSOR did not converge at this relaxation factor");
+        return;
+    }
+    // Google Benchmark reserves "iterations" for the number of timed solves.
+    state.counters["psor_iterations"] = static_cast<double>(last.total_iterations);
     state.counters["residual"] = last.max_residual;
 }
 

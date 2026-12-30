@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Tuple
 
+import benchmark_protocol as native
 import frozen_regression
 import numpy as np
 import pandas as pd
@@ -110,6 +111,48 @@ REQUIRED_ARTIFACTS_BY_NAME: Dict[str, RequiredArtifact] = {
 }
 
 
+NATIVE_TABLES = (
+    RequiredArtifact(
+        "bench_mc_pairs",
+        Path("bench/bench_mc_pairs.csv"),
+        required_columns=(*native.PAIR_FIELDS, native.SOURCE),
+    ),
+    RequiredArtifact(
+        "bench_mc_replicates",
+        Path("bench/bench_mc_replicates.csv"),
+        required_columns=(*native.PRICE_FIELDS, native.SOURCE),
+    ),
+)
+
+
+def _uses_native_tables(root: Path) -> bool:
+    if any((root / item.relative_path).exists() for item in NATIVE_TABLES):
+        return True
+    raw = root / "bench/bench_mc.json"
+    if not raw.exists():
+        return False
+    # A newly timed run may have failed before exporting either CSV. Never
+    # substitute the old throughput and equal-time tables in that case.
+    try:
+        rows = json.loads(raw.read_text())["benchmarks"]
+        return not rows or any(row["name"].startswith("MC/") for row in rows)
+    except (ValueError, TypeError, KeyError):
+        return True
+
+
+def _requirements(root: Path) -> Tuple[RequiredArtifact, ...]:
+    if not _uses_native_tables(root):
+        return REQUIRED_ARTIFACTS
+    return (
+        tuple(
+            item
+            for item in REQUIRED_ARTIFACTS
+            if item.name not in ("bench_mc_paths", "bench_mc_equal_time")
+        )
+        + NATIVE_TABLES
+    )
+
+
 # ---------- Helpers ----------
 
 
@@ -183,7 +226,7 @@ def _required_path(name: str, artifacts_root: Path) -> Path:
 
 def _validate_required_artifacts(artifacts_root: Path, wrds_parent: Path) -> List[str]:
     errors: List[str] = []
-    for req in REQUIRED_ARTIFACTS:
+    for req in _requirements(artifacts_root):
         parent = (
             wrds_parent if req.relative_path.parent == Path("wrds") else artifacts_root
         )
@@ -225,6 +268,11 @@ def _validate_required_artifacts(artifacts_root: Path, wrds_parent: Path) -> Lis
                 path.read_bytes()
             except Exception as exc:
                 errors.append(f"failed to read required artifact: {path} ({exc})")
+    if _uses_native_tables(artifacts_root) and not errors:
+        try:
+            native.read_tables(artifacts_root / "bench")
+        except (ValueError, TypeError, KeyError, OSError) as exc:
+            errors.append(f"invalid native benchmark results ({exc})")
     return errors
 
 
@@ -376,6 +424,23 @@ def _collapse_status(statuses: Iterable[str]) -> str:
 
 
 def benchmark_metrics(root: Path) -> Dict[str, Any]:
+    if _uses_native_tables(root):
+        folder = root / "bench"
+        sources = {
+            item.name: _rel_path(root / item.relative_path) for item in NATIVE_TABLES
+        }
+        try:
+            rates, prices = native.read_tables(folder)
+        except (ValueError, TypeError, KeyError, OSError) as exc:
+            return {"status": "parse_error", "sources": sources, "reason": str(exc)}
+        return {
+            "status": "ok",
+            "protocol": native.PROTOCOL,
+            "sources": sources,
+            native.SOURCE: rates.iloc[0][native.SOURCE],
+            "throughput": rates[list(native.PAIR_FIELDS)].to_dict("records"),
+            "replicates": prices[list(native.PRICE_FIELDS)].to_dict("records"),
+        }
     mc_paths_path = _required_path("bench_mc_paths", root)
     mc_equal_time_path = _required_path("bench_mc_equal_time", root)
 
@@ -452,6 +517,7 @@ def benchmark_metrics(root: Path) -> Dict[str, Any]:
     )
     return {
         "status": overall_status,
+        "protocol": "legacy",
         "sources": {
             "mc_paths": _rel_path(mc_paths_path),
             "mc_equal_time": _rel_path(mc_equal_time_path),
@@ -595,8 +661,8 @@ def _highlights(name: str, block: Dict[str, Any]) -> str:
             f"{p}: med={_fmt(info.get('rmse_ratio_median'))}"
             for p, info in payoffs.items()
         ]
-        payoff_str = "; ".join(payoff_bits)
-        return f"median PRNG/QMC RMSE ratio={_fmt(overall)} ({payoff_str})"
+        payoff_str = ", ".join(payoff_bits)
+        return f"Projected ratio of sampling deviations {_fmt(overall)} ({payoff_str})"
     if name == "pde_order":
         return (
             f"slope={_fmt(metrics.get('slope'))}, "
@@ -609,10 +675,13 @@ def _highlights(name: str, block: Dict[str, Any]) -> str:
             f"p95={_fmt(metrics.get('p95_abs_diff_cents_overall'))} cents"
         )
     if name == "benchmarks":
+        if block.get("protocol") == native.PROTOCOL:
+            base = block["throughput"][0]["pairs_per_sec"] / 1e6
+            return f"{base:.3g} million antithetic pairs per second on one thread"
         mc_block = block.get("mc_paths", {})
         mc_metrics = mc_block.get("metrics", {}) if isinstance(mc_block, dict) else {}
         return (
-            f"MC paths/sec (1t)={_fmt(mc_metrics.get('paths_per_sec_1t'))}, "
+            f"Archived counter labelled paths/sec (1 thread)={_fmt(mc_metrics.get('paths_per_sec_1t'))}, "
             f"eff@max={_fmt(mc_metrics.get('efficiency_max_threads'))}"
         )
     if name == "wrds":
@@ -624,6 +693,38 @@ def _highlights(name: str, block: Dict[str, Any]) -> str:
         bundle = block.get("bundle", "bundle")
         return f"median iv_rmse={_fmt(pricing.get('median_iv_rmse_volpts_vega_wt'))} ({bundle})"
     return "ok"
+
+
+def _render_benchmarks(block: Dict[str, Any]) -> list[str]:
+    lines = [
+        "",
+        "The throughput test prices a one-step European call with one million antithetic pairs.",
+        "",
+        "| Threads | Pairs per second | Elapsed (ms) |",
+        "| ---: | ---: | ---: |",
+    ]
+    for row in block["throughput"]:
+        lines.append(
+            f"| {row['threads']} | {row['pairs_per_sec']:,.0f} | {row['real_time_ms']:.3g} |"
+        )
+    lines.extend(
+        [
+            "",
+            "Each price below averages 16 runs of 4,096 antithetic pairs on one thread. "
+            "The standard error measures uncertainty in the mean across seeds or digital shifts. "
+            "It cannot detect a bias shared by every run.",
+            "",
+            "| Call | Method | Steps | Price | Standard error | Time for 16 runs (ms) |",
+            "| --- | --- | ---: | ---: | ---: | ---: |",
+        ]
+    )
+    for row in block["replicates"]:
+        method = "Pseudorandom" if row["method"] == "PRNG" else "Shifted Sobol"
+        payoff = "Down-and-out" if row["payoff"] == "Barrier" else row["payoff"]
+        lines.append(
+            f"| {payoff} | {method} | {row['steps']:.0f} | {row['price']:.7g} | {row['std_error']:.3g} | {row['real_time_ms']:.3g} |"
+        )
+    return lines + [""]
 
 
 def render_markdown(summary: Dict[str, Any]) -> str:
@@ -661,6 +762,25 @@ def render_markdown(summary: Dict[str, Any]) -> str:
 
     for key, block in summary["metrics"].items():
         lines.append(f"### {key.replace('_', ' ').title()}")
+        if key == "benchmarks" and block.get("status") == "ok":
+            if block.get("protocol") == native.PROTOCOL:
+                lines.extend(_render_benchmarks(block))
+                continue
+            lines.extend(
+                [
+                    "",
+                    "These archived counters predate the correction to antithetic pair counts and Sobol estimates. Use the current native benchmark for comparisons.",
+                    "",
+                ]
+            )
+        if key == "qmc_vs_prng_equal_time":
+            lines.extend(
+                [
+                    "",
+                    "The original Python comparison scales variation across runs to a time budget. It does not measure error against a reference price.",
+                    "",
+                ]
+            )
         lines.append(f"Status: {block.get('status')}")
         if block.get("reason"):
             lines.append(f"Reason: {block['reason']}")
@@ -796,7 +916,8 @@ def main() -> None:
 
     if not args.skip_manifest:
         inputs: List[str | Path] = [
-            artifacts_root / item.relative_path for item in REQUIRED_ARTIFACTS
+            artifacts_root / item.relative_path
+            for item in _requirements(artifacts_root)
         ]
         update_run(
             "metrics_snapshot",

@@ -84,7 +84,7 @@ footer{display:flex;flex-wrap:wrap;gap:.4rem 1.2rem;padding-top:14px}
     <button type="button" data-example="2">At the boundary</button>
   </div>
 </div>
-<noscript><style>.switches{display:none}</style><p>For a European call at zero volatility, take spot 98, strike 100, one year to expiry, a 5% rate and a 1% yield. A drop to 95 costs the full option price of 1.901941. Delta predicts a loss of 2.970150. Enable JavaScript to change the contract.</p></noscript>
+<noscript><style>.switches{display:none}</style><p>For a European call at zero volatility, take spot 98, strike 100, one year to expiry, a 5% rate and a 1% yield. A drop to 95 costs the full option price of 1.901941. Delta predicts a loss of 2.970150. Enable JavaScript to load a saved position or change the contract.</p></noscript>
 <p id="recovery" role="status" hidden></p>
 <div class="layout" hidden id="workspace">
 <figure>
@@ -293,7 +293,6 @@ function render() {
 function change() {
   byId('recovery').hidden = true;
   render();
-  if (location.protocol === 'file:') return;
   const values = read();
   const params = new URLSearchParams(fields.map((k,i) => [k,values[i]]));
   // The Pages build adds a base URL for the project. A fragment by itself
@@ -301,10 +300,15 @@ function change() {
   const target = new URL(location.href);
   target.hash = params.toString();
   try { history.replaceState(null,'',target); }
-  catch { /* The calculator still works in an embedded or restricted browser. */ }
+  catch {
+    // Some local viewers allow entry state but cannot edit the file URL.
+    try { history.replaceState({scenario:params.toString()},''); }
+    catch { /* Calculation does not require history access. */ }
+  }
 }
 function restore() {
-  const params = new URLSearchParams(location.hash.slice(1));
+  const encoded = history.state?.scenario ?? location.hash.slice(1);
+  const params = new URLSearchParams(encoded);
   const keys = [...params.keys()];
   const valid = keys.length === fields.length && fields.every(key => {
     const raw = params.get(key);
@@ -312,7 +316,7 @@ function restore() {
     if (key==='move') return /^(?:-?[1-9]|-?10|0)$/.test(raw);
     return [...byId(key).options].some(opt=>opt.value===raw);
   });
-  const invalid = Boolean(location.hash) && !valid;
+  const invalid = Boolean(encoded) && !valid;
   byId('recovery').hidden = !invalid;
   if (invalid) put('recovery','This link has an unknown setting. The original call is shown.');
   set(valid ? fields.map(key=>params.get(key)) : examples[0]);
@@ -333,6 +337,8 @@ for (const [key,amount] of [['lower',-1],['higher',1]]) {
 }
 window.addEventListener('resize',()=>draw(position(...read())));
 window.addEventListener('hashchange',restore);
+// Back may restore individual controls after the initial script ran.
+window.addEventListener('pageshow',()=>setTimeout(restore,0));
 byId('workspace').hidden = false;
 restore();
 </script>

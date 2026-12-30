@@ -2,6 +2,17 @@
 
 ## 2026-12-29
 
+[Ticket 104](docs/tickets/ticket-104_sampling-and-risk.md) traced
+almost all of a mispriced 64-step call to one pair of paths. The
+[reproduction](docs/Validation.md#sobol-sampling-and-the-first-path)
+compares 16 runs with a known price. Separate estimates now supply
+the uncertainty for randomized Sobol pricing. The same review
+corrected discrete averages, opposite shocks for lookbacks, short
+maturity theta, expected shortfall and exception counts. The
+[checks](docs/agent_runs/20261229_121000_ticket-104_sampling-and-risk/TESTS.md)
+distinguish local measurements from the archived results. No
+benchmark table or release asset was replaced.
+
 [Ticket 103](docs/tickets/ticket-103_pricing-guide.md) removed a stock
 adjustment from barrier Monte Carlo. Applied only to surviving paths,
 it could turn a call payoff into a put. The [pricing guide](docs/Validation.md)

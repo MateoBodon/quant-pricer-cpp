@@ -11,6 +11,36 @@
 
 ## Unreleased
 
+- Reprice earlier Sobol simulations. The [first two coordinates](docs/Validation.md#sobol-sampling-and-the-first-path)
+  could be identical. Fixed and seed-selected digital shifts now keep
+  the first point away from the corner. For a stochastic price based
+  on one net, standard error and interval endpoints are `NaN` in the
+  library and `null` in CLI JSON. Estimate variation across independent shifts.
+- European simulation now integrates scheduled inputs at knots and
+  resolves exercise close to the strike. Calendar theta differentiates
+  the discounted payoff with the draw fixed. The CLI identifies the
+  samplers for price and sensitivities separately. A single PCG64
+  worker now uses the same seed with or without OpenMP. Earlier
+  OpenMP runs with one worker will change. Check `actual_threads`
+  when the runtime can limit the number of workers.
+- [Small price changes near the strike](docs/Design.md#small-price-changes-near-the-strike)
+  now survive rounding in scalar and portfolio prices and in Asian,
+  lookback and barrier payoffs.
+- [Asian calls](docs/Design.md#asian-calls) use the selected average
+  and the terminal stock for floating strikes. The geometric control
+  now matches the discrete observation dates. Lookbacks use opposite
+  shocks in each pair.
+- [Expected shortfall](docs/Design.md#expected-shortfall) now uses
+  the exact tail fraction. Recompute earlier results. Coverage tests
+  take confidence, count each transition once and reject invalid
+  inputs. Rebuild the Python extension before running the report.
+- The [benchmark guide](docs/RUNBOOK.md#timing-and-sampling-error)
+  distinguishes pairs per second, variability across seeds and error
+  against a reference. The gamma diagnostic includes the full
+  likelihood-ratio weight. `scripts/demo.sh` now uses a prebuilt
+  executable and writes no files. It replaces the [older report
+  generator](https://github.com/MateoBodon/quant-pricer-cpp/blob/99dd95b03d0c2062fcb86e4217ca16709b139a8e/scripts/demo.sh).
+
 - Barrier Monte Carlo uses scheduled rates, yields and volatilities
   for an initial knock-in and scheduled rates through the payment
   step for a knock-out rebate. Earlier builds used scalar inputs in

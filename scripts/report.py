@@ -216,62 +216,70 @@ def build_param_series(series_csv, out_png):
 
 
 def build_var_plot(returns_csv, out_png, alpha=0.99):
+    from decimal import Decimal
+
     import matplotlib.pyplot as plt
-    import numpy as np
-    import pandas as pd
+    from risk_backtest import WINDOW as window
+    from risk_backtest import rolling_forecasts
 
-    df = pd.read_csv(returns_csv)
-    df = df.dropna(subset=["ret"])
-    window = 250
-    z = 2.3263478740408408
-    var = []
-    exc = []
-    for i in range(len(df)):
-        if i < window:
-            var.append(float("nan"))
-            exc.append(float("nan"))
-            continue
-        mu = df["ret"].iloc[i - window : i].mean()
-        sd = df["ret"].iloc[i - window : i].std()
-        v = -(mu - z * sd)
-        var.append(v)
-        exc.append(1.0 if df["ret"].iloc[i] < -v else 0.0)
-    df["var"] = var
-    df["exc"] = exc
-    # Kupiec/Christoffersen using our CLI risk backtest or local formula
-    # Build exception sequence as ints
-    exc_seq = [int(x == 1.0) for x in df["exc"].dropna().tolist()]
+    df = rolling_forecasts(returns_csv, alpha)
+    confidence = f"{Decimal(str(alpha)):%}"
+    exc_seq = [int(x) for x in df["exc"].iloc[window:]]
+    stats = None
     try:
-        # If pyquant_pricer available, use binding for exact stats
         import pyquant_pricer as qp  # type: ignore
-
-        stats = (
-            qp.kupiec_christoffersen(exc_seq, alpha)
-            if hasattr(qp, "kupiec_christoffersen")
-            else None
-        )
-    except Exception:
-        stats = None
+    except ModuleNotFoundError as error:
+        if error.name != "pyquant_pricer":
+            raise
+    else:
+        if len(exc_seq) >= 2:
+            if getattr(qp, "coverage_uses_confidence_v2", False) is not True:
+                raise RuntimeError(
+                    "Rebuild pyquant_pricer from this checkout. Older modules can "
+                    "interpret VaR confidence as the breach probability."
+                )
+            stats = qp.kupiec_christoffersen(exc_seq, alpha)
+    if exc_seq:
+        df = df.iloc[window:]  # Compare losses only where a forecast exists.
     fig, ax = plt.subplots(figsize=(8, 3))
-    ax.plot(df["var"], label="VaR (1d, 99%)")
-    ax.plot(-df["ret"], alpha=0.5, label="-Return")
+    point = "o" if len(df) == 1 else None
+    ax.plot(
+        df["var"],
+        marker=point,
+        color="#185891",
+        linewidth=1.5,
+        zorder=2.5,
+        label=f"{confidence} VaR",
+    )
+    ax.plot(-df["ret"], marker=point, color="#8896a5", linewidth=1, label="Loss")
     ax.scatter(
         df.index[df["exc"] == 1.0],
         -df["ret"][df["exc"] == 1.0],
-        color="red",
-        s=8,
+        color="#b53022",
+        s=18,
+        zorder=3,
         label="Exceptions",
     )
-    ax.legend(loc="upper right")
-    ax.set_title("VaR backtest (rolling normal)")
+    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1), ncol=3, frameon=False)
+    ax.set_title(
+        (
+            f"One-day normal VaR from the previous {window} returns"
+            if exc_seq
+            else f"A one-day VaR forecast needs {window} prior returns"
+        ),
+        pad=28,
+    )
+    ax.xaxis.get_major_locator().set_params(integer=True)
+    ax.set_xlabel("Observation index")
+    ax.set_ylabel("Loss (return units)")
     plt.tight_layout()
     plt.savefig(out_png, dpi=200)
     plt.close(fig)
-    if stats:
+    if stats is not None:
         print(
-            "VaR backtest: POF p={:.3g}, IND p={:.3g}, CC p={:.3g}".format(
-                stats["p_pof"], stats["p_ind"], stats["p_cc"]
-            )
+            f"{stats.N} of {stats.T} losses exceeded the {confidence} VaR. "
+            f"Asymptotic tests give frequency p={stats.p_pof:.3g}, "
+            f"independence p={stats.p_ind:.3g}, combined p={stats.p_cc:.3g}."
         )
 
 
@@ -304,6 +312,9 @@ def main():
     ap.add_argument("--options_csv", required=True)
     ap.add_argument("--calib_json", required=True)
     ap.add_argument("--returns_csv", required=True)
+    ap.add_argument(
+        "--alpha", type=float, default=0.99, help="One-day VaR confidence level"
+    )
     ap.add_argument("--artifacts_dir", default=str(ARTIFACTS_ROOT))
     ap.add_argument("--cli", default=os.path.join("build", "quant_cli"))
     ap.add_argument("--series_csv", required=False)
@@ -314,7 +325,7 @@ def main():
     build_error_heatmap(args.cli, args.options_csv, args.calib_json, heatmap)
 
     var_png = os.path.join(args.artifacts_dir, "var_backtest.png")
-    build_var_plot(args.returns_csv, var_png)
+    build_var_plot(args.returns_csv, var_png, args.alpha)
 
     iv_png = os.path.join(args.artifacts_dir, "iv_surface.png")
     build_iv_surface(args.options_csv, iv_png)

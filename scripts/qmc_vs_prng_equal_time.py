@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""
-Compare pseudorandom MC vs Sobol QMC at equal wall-clock budgets.
+"""Measure price dispersion and elapsed time at each fixed path count.
 
-Outputs (defaults under docs/artifacts/):
-  * qmc_vs_prng_equal_time.csv  – RMSE for matched time budgets
-  * qmc_vs_prng_equal_time.png  – log-log curves (RMSE vs seconds)
+The original CSV keeps its column names for old readers. Its rmse_* fields
+project standard deviations by assuming inverse square root scaling for both
+methods. The chart and companion measurements CSV use the actual runs.
 """
 from __future__ import annotations
 
@@ -24,7 +23,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from manifest_utils import ARTIFACTS_ROOT, update_run
+from manifest_utils import ARTIFACTS_ROOT, describe_inputs, update_run
 from scipy.stats import norm, qmc
 
 
@@ -103,7 +102,7 @@ def estimator(
     return simulate_asian_price(mkt, normals, steps)
 
 
-def rmse_over_replicates(
+def dispersion_over_replicates(
     mkt: MarketSpec,
     paths: int,
     method: str,
@@ -128,9 +127,9 @@ def rmse_over_replicates(
         )
     duration = perf_counter() - tic
     estimates_arr = np.array(estimates, dtype=float)
-    rmse = float(np.std(estimates_arr, ddof=1))
+    spread = float(np.std(estimates_arr, ddof=1))
     mean_est = float(np.mean(estimates_arr))
-    return rmse, mean_est, duration
+    return spread, mean_est, duration
 
 
 def main() -> None:
@@ -151,7 +150,7 @@ def main() -> None:
         "--budget-count",
         type=int,
         default=6,
-        help="Number of equal-time budgets to report (per payoff)",
+        help="Number of projected time budgets per payoff in the historical table",
     )
     args = ap.parse_args()
 
@@ -169,12 +168,12 @@ def main() -> None:
     budget_count = max(3, args.budget_count)
 
     summary_rows: List[Dict[str, float | str]] = []
-    plot_rows: List[Dict[str, float | str]] = []
+    measurements: List[Dict[str, float | str]] = []
     payload_stats: Dict[str, Dict[str, Dict[str, float | List[float]]]] = {}
 
     payoff_specs = [
-        ("call", mkt_call, 1, "GBM European Call"),
-        ("asian", mkt_asian, steps_asian, "Arithmetic Asian Call"),
+        ("call", mkt_call, 1, "European call"),
+        ("asian", mkt_asian, steps_asian, "Asian call, 12 fixings"),
     ]
 
     for kind, mkt, steps, _title in payoff_specs:
@@ -183,7 +182,7 @@ def main() -> None:
         for method in ["prng", "qmc"]:
             stats: List[Dict[str, float]] = []
             for idx, paths in enumerate(path_grid):
-                rmse, mean_est, duration = rmse_over_replicates(
+                spread, mean_est, duration = dispersion_over_replicates(
                     mkt=mkt,
                     paths=paths,
                     method=method,
@@ -192,28 +191,47 @@ def main() -> None:
                     reps=reps,
                     base_seed=args.seed + idx * 199,
                 )
+                if not (
+                    math.isfinite(mean_est)
+                    and 0 < spread < math.inf
+                    and 0 < duration < math.inf
+                ):
+                    raise ValueError(
+                        f"Invalid timing or sample dispersion for {kind}, {method}, {paths} paths"
+                    )
+                measurements.append(
+                    {
+                        "payoff": kind,
+                        "method": method,
+                        "paths": paths,
+                        "replicates": reps,
+                        "mean_price": mean_est,
+                        "sd_price": spread,
+                        "seconds_per_run": duration / reps,
+                    }
+                )
                 stats.append(
                     {
                         "paths": paths,
-                        "rmse": rmse,
+                        "deviation": spread,
                         "mean": mean_est,
                         "duration": duration,
                     }
                 )
             log_paths = np.log([s["paths"] for s in stats])
-            log_rmse = np.log([s["rmse"] for s in stats])
+            log_rmse = np.log([s["deviation"] for s in stats])
             slope, intercept = np.polyfit(log_paths, log_rmse, 1)
             time_per_run = np.array([s["duration"] / reps for s in stats], dtype=float)
             time_per_path = time_per_run / np.array(
                 [s["paths"] for s in stats], dtype=float
             )
             rmse_constant = float(
-                np.mean([s["rmse"] * math.sqrt(s["paths"]) for s in stats])
+                np.mean([s["deviation"] * math.sqrt(s["paths"]) for s in stats])
             )
             avg_time_per_path = float(np.mean(time_per_path))
             stats_dict = {
                 "paths": [s["paths"] for s in stats],
-                "rmse": [s["rmse"] for s in stats],
+                "deviation": [s["deviation"] for s in stats],
                 "means": [s["mean"] for s in stats],
                 "duration_per_run": time_per_run.tolist(),
                 "avg_time_per_path": avg_time_per_path,
@@ -244,14 +262,6 @@ def main() -> None:
                 effective_paths = max(1.0, budget / avg_time)
                 paths_vs_time.append(effective_paths)
                 rmse_vs_time.append(rmse_const / math.sqrt(effective_paths))
-                plot_rows.append(
-                    {
-                        "payoff": kind,
-                        "method": method,
-                        "time_seconds": budget,
-                        "rmse": rmse_vs_time[-1],
-                    }
-                )
             method_stats[method]["rmse_vs_time"] = rmse_vs_time  # type: ignore[index]
             method_stats[method]["paths_vs_time"] = paths_vs_time  # type: ignore[index]
 
@@ -262,6 +272,7 @@ def main() -> None:
                 {
                     "payoff": kind,
                     "time_seconds": float(budget),
+                    "statistic": "projected_standard_deviation",
                     "paths_prng": float(method_stats["prng"]["paths_vs_time"][idx]),  # type: ignore[index]
                     "paths_qmc": float(method_stats["qmc"]["paths_vs_time"][idx]),  # type: ignore[index]
                     "rmse_prng": float(rmse_prng),
@@ -275,42 +286,57 @@ def main() -> None:
     summary_df = pd.DataFrame(summary_rows)
     summary_df.to_csv(csv_path, index=False, float_format="%.10f")
 
-    plot_df = pd.DataFrame(plot_rows)
-
+    measured_path = csv_path.with_name(csv_path.stem + "_measurements.csv")
+    measured = pd.DataFrame(measurements)
+    measured.to_csv(measured_path, index=False)
     fig_path = Path(args.output)
     fig_path.parent.mkdir(parents=True, exist_ok=True)
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4), sharey=True)
-    for ax, (kind, _mkt, _steps, title) in zip(axes, payoff_specs):
-        subset = plot_df[plot_df["payoff"] == kind]
-        for method, marker, color in [
-            ("prng", "o-", "#1f77b4"),
-            ("qmc", "s--", "#ff7f0e"),
+    fig, axes = plt.subplots(2, 2, figsize=(9.35, 6.8), sharex=True, sharey="row")
+    fig.subplots_adjust(
+        top=0.795, bottom=0.15, left=0.116, right=0.973, wspace=0.13, hspace=0.15
+    )
+    fig.text(
+        0.028,
+        0.939,
+        "Price dispersion and time at each path count",
+        fontsize=16,
+        weight="bold",
+        color="#162e43",
+    )
+    fig.text(
+        0.028,
+        0.89,
+        f"Each point summarizes {reps} runs. The spread measures variation across runs, which can share a bias.",
+        fontsize=10,
+    )
+    for col, (kind, _, __, title) in enumerate(payoff_specs):
+        for method, marker, color, label in [
+            ("prng", "o-", "#1462a5", "Pseudorandom"),
+            ("qmc", "s--", "#007163", "Scrambled Sobol"),
         ]:
-            data = subset[subset["method"] == method].sort_values("time_seconds")
-            ax.loglog(
-                data["time_seconds"],
-                data["rmse"],
-                marker,
-                color=color,
-                label=method.upper(),
-            )
-        gains = summary_df[summary_df["payoff"] == kind]["rmse_ratio"].to_numpy()
-        avg_gain = float(np.mean(gains)) if len(gains) else 1.0
-        ax.text(
-            0.04,
-            0.08,
-            f"Avg speedup ≈ {avg_gain:.2f}×",
-            transform=ax.transAxes,
-            fontsize=8,
-        )
-        ax.set_title(title)
-        ax.set_xlabel("Wall-clock seconds")
-        ax.grid(True, which="both", ls=":", alpha=0.5)
-    axes[0].set_ylabel("RMSE (std over replicates)")
-    axes[1].legend(loc="upper right")
-    fig.suptitle("Equal-time RMSE: PRNG vs Sobol QMC")
-    fig.tight_layout()
-    fig.savefig(fig_path, dpi=200)
+            block = measured.loc[
+                (measured.payoff == kind) & (measured.method == method)
+            ]
+            for ax, values in zip(
+                axes[:, col], (block.sd_price, 1000 * block.seconds_per_run)
+            ):
+                ax.plot(
+                    block.paths, values, marker, color=color, label=label, lw=1.8, ms=5
+                )
+                ax.set_xscale("log", base=2)
+                ax.set_yscale("log")
+                ax.set_xticks(path_grid, [f"{n:,}" for n in path_grid])
+                ax.minorticks_off()
+                ax.grid(axis="y", color="#dae2e8")
+                ax.spines[["top", "right"]].set_visible(False)
+                ax.tick_params(labelsize=9)
+        axes[0, col].set_title(title, loc="left", pad=8, color="#162e43", weight="bold")
+        axes[1, col].set_xlabel("Paths per run")
+    axes[0, 0].set_ylabel("Price standard deviation")
+    axes[1, 0].set_ylabel("Mean time per run (ms)")
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncol=2, frameon=False)
+    fig.savefig(fig_path, dpi=180)
     plt.close(fig)
 
     time_per_path_payload: Dict[str, Dict[str, float]] = {}
@@ -345,11 +371,15 @@ def main() -> None:
         "rmse_constants": rmse_const_payload,
         "summary_rows": summary_rows,
         "command": shlex.join([sys.executable] + sys.argv),
-        "inputs": [],
+        "measurements": str(measured_path),
+        "figure_statistic": "measured_standard_deviation",
+        "csv_statistic": "projected_standard_deviation",
+        "inputs": describe_inputs([Path(__file__)]),
     }
     update_run("qmc_vs_prng_equal_time", payload)
     print(f"Wrote {fig_path}")
-    print(f"Wrote {csv_path}")
+    print(f"Wrote measurements to {measured_path}")
+    print(f"Wrote the historical square-root projection to {csv_path}")
 
 
 if __name__ == "__main__":

@@ -50,9 +50,10 @@ and **24** for holding to expiry.
 ## Run the corrected source
 
 The [v0.4.0 wheels](https://github.com/MateoBodon/quant-pricer-cpp/releases/tag/v0.4.0)
-predate the corrections to sensitivities, American exercise and barrier
-simulation. The source still reports version 0.4.0. Save the commit printed by
-`git rev-parse HEAD` with your results.
+predate the corrections to sensitivities, early exercise, barriers,
+Asian options, Sobol sampling and risk statistics. The version string
+is still 0.4.0.
+Record the commit from `git rev-parse HEAD` with your results.
 
 Start in a fresh directory with Git, CMake, a C++20 compiler and
 Python 3.12. These commands use a POSIX shell and a sparse checkout.
@@ -60,7 +61,9 @@ Python 3.12. These commands use a POSIX shell and a sparse checkout.
 ```sh
 git clone --depth=1 --filter=blob:none --sparse https://github.com/MateoBodon/quant-pricer-cpp.git
 cd quant-pricer-cpp
-git sparse-checkout set benchmarks cmake external include python src tests docs/images docs/product
+git sparse-checkout set benchmarks cmake \
+    external include python scripts src tests \
+    docs/images docs/product
 git submodule update --init --recursive
 git rev-parse HEAD
 python3.12 -m venv .venv
@@ -92,6 +95,7 @@ a call changes as you refine a finite-difference grid.
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DQUANT_ENABLE_OPENMP=OFF
 cmake --build build --target unit_tests quant_cli -j 1
 build/unit_tests --gtest_filter='BlackScholes*:PortfolioRisk.*:AmericanFast.*:Barrier.*'
+build/unit_tests --gtest_filter='Asian.*:RiskBacktest.*:Lookback.*:MonteCarloFast.*'
 build/quant_cli bs 98 100 0.05 0.01 0 1 call --json
 build/quant_cli bs 99 100 0.05 0.01 0 1 call --json
 ```
@@ -100,6 +104,27 @@ The two call prices print as 1.90194 and 2.89199.
 The [build guide](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/RUNBOOK.md)
 covers linking from CMake, running the full suite and diagnosing a stale
 installation.
+
+## Check a simulation against a known price
+
+A simulation valued a call on a stock worth 100 at **6,926.72**. The
+first simulated path took the same extreme shock on every date.
+Its antithetic partner took the opposite shock 64 times in a row.
+The [calculation](https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Validation.html#sobol-sampling-and-the-first-path)
+shows how the pair dominated the average and why a single Sobol run
+cannot give an ordinary sampling error.
+
+```sh
+build/quant_cli mc 100 100 0 0 .2 1 \
+    4096 17 1 sobol none 64 --no_cv --json
+python -IB python/examples/sobol_call.py
+```
+
+The first command now gives **7.98206** against an analytic price
+of **7.96557**. The second repeats the comparison over independent
+seeds. Switch from forward order to a Brownian bridge and the
+first draw fixes the terminal stock price. The other draws matter
+for contracts that depend on the path.
 
 ## Price several Heston contracts
 
@@ -129,13 +154,22 @@ prices three contracts with one model.
 - On earlier builds, set `control_variate` to false for barrier Monte
   Carlo. A [knock-out call](docs/Validation.md) could otherwise produce
   the payoff of a put.
-- See the [numerical results](docs/Results.md) for the release history
-  and [known issues](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/project_state/KNOWN_ISSUES.md)
-  for limits on Asian options and value-at-risk backtests.
+- Reprice [Asian calls](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/Design.md#asian-calls)
+  from earlier builds if you used the geometric control, geometric
+  averaging or a floating strike.
+- Recompute [expected shortfall](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/Design.md#expected-shortfall)
+  from the original sample. Earlier versions could include one extra
+  loss. For [VaR coverage](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/Design.md#var-coverage),
+  pass the confidence level as `alpha` and rerun the original sequence
+  of breach indicators.
+
+See the [numerical results](docs/Results.md) for the release history
+and [known issues](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/project_state/KNOWN_ISSUES.md)
+for open questions.
 
 [MIT license](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/LICENSE) ·
 [Citation](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/CITATION.cff) ·
 [Contributing](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/CONTRIBUTING.md)
 
-Codex implemented and tested the sensitivity, exercise and barrier
-corrections and prepared the guides.
+Codex prepared the guides and implemented and tested the corrections
+to sensitivities, early exercise, Monte Carlo pricing and risk statistics.

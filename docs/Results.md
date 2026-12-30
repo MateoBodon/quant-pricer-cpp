@@ -60,7 +60,7 @@ parts of the library. They need different references.
 
 **European call prices.** Across [four strikes](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/tri_engine_agreement.csv),
 the largest absolute differences from Black–Scholes were 0.007545
-price units for Monte Carlo with 60,000 paths and 0.000587 for the
+price units for Monte Carlo with [60,000 antithetic pairs](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/scripts/tri_engine_agreement.py#L60-L75) and 0.000587 for the
 finite-difference solver.
 
 **Monte Carlo sensitivities.** The [Greeks table](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/mc_greeks_ci.csv)
@@ -105,6 +105,22 @@ so this comparison says nothing about the Monte Carlo stock control.
 
 ## Sobol sampling and the timing comparison
 
+For a one-year European call at the money, the root mean square
+error across 16 digitally shifted runs was **0.03543** in forward
+order and **0.00161** with a Brownian bridge. Both used 4,096 pairs
+per run and the same 64 dates. With a bridge the first draw sets the
+only price the payoff needs. That advantage depends on the contract.
+The [calculation](https://mateobodon.github.io/quant-pricer-cpp/md_docs_2Validation.html#sobol-sampling-and-the-first-path)
+gives every input and the corresponding pseudorandom estimates.
+
+The [native comparison](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/benchmarks/bench_mc.cpp)
+holds sample size fixed and reports elapsed time separately. It gives
+both methods the same observation dates, including all 64 fixings of
+the Asian call. Each standard error describes the mean of 16 prices.
+A bias that affects every run can leave that error small.
+
+### Historical projections
+
 The [equal-time table](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/docs/artifacts/qmc_vs_prng_equal_time.csv)
 does not measure pricing error against a reference. The [Python generator](https://github.com/MateoBodon/quant-pricer-cpp/blob/c32ad09be0906a376c9b5682347fe0872944209c/scripts/qmc_vs_prng_equal_time.py#L106-L255)
 calls the sample standard deviation across replicates `rmse`. That
@@ -113,8 +129,10 @@ measures dispersion across repetitions and leaves out bias.
 The run used six replicates per path count. The generator estimated
 time per path and imposed inverse square root scaling on both methods.
 The ratios therefore repeat across the projected budgets for each payoff.
-A fair comparison would time each method at those budgets, retain
-independent replicates and measure errors against a common reference.
+The [current Python script](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/scripts/qmc_vs_prng_equal_time.py)
+preserves the projection columns for older readers. Its chart and
+companion `_measurements.csv` now show actual timings and price
+dispersion at each path count.
 
 The [separate barrier benchmark](https://github.com/MateoBodon/quant-pricer-cpp/blob/998539ea0b285ec104190634fac7ee3f84210f00/benchmarks/bench_mc.cpp#L127-L169)
 requested the terminal stock control for a down-and-out call. The

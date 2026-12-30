@@ -1,3 +1,4 @@
+#include "mc_inputs.hpp"
 #include "quant/american.hpp"
 #include "quant/asian.hpp"
 #include "quant/barrier.hpp"
@@ -11,6 +12,7 @@
 #include "quant/mc_barrier.hpp"
 #include "quant/pde.hpp"
 #include "quant/pde_barrier.hpp"
+#include "quant/qmc/sobol.hpp"
 #include "quant/risk.hpp"
 #include "quant/version.hpp"
 #include <algorithm>
@@ -55,7 +57,7 @@ quant::OptionType parse_pde_option(const std::string& token) { return parse_opti
 
 quant::mc::McParams::Qmc parse_qmc_sampler(const std::string& token) {
     std::string v = to_lower(token);
-    if (v == "none" || v == "0" || v.empty())
+    if (v == "none" || v == "0")
         return quant::mc::McParams::Qmc::None;
     if (v == "sobol" || v == "1")
         return quant::mc::McParams::Qmc::Sobol;
@@ -66,7 +68,7 @@ quant::mc::McParams::Qmc parse_qmc_sampler(const std::string& token) {
 
 quant::mc::McParams::Bridge parse_bridge_mode(const std::string& token) {
     std::string v = to_lower(token);
-    if (v == "none" || v == "0" || v.empty())
+    if (v == "none" || v == "0")
         return quant::mc::McParams::Bridge::None;
     if (v == "bb" || v == "brownian" || v == "bridge" || v == "brownianbridge" || v == "1")
         return quant::mc::McParams::Bridge::BrownianBridge;
@@ -77,7 +79,7 @@ quant::rng::Mode parse_rng_mode(const std::string& token) {
     std::string v = to_lower(token);
     if (v == "counter" || v == "cb")
         return quant::rng::Mode::Counter;
-    if (v == "mt19937" || v == "mt" || v == "pcg")
+    if (v == "mt19937" || v == "mt" || v == "pcg" || v == "pcg64")
         return quant::rng::Mode::Mt19937;
     throw std::runtime_error("Unknown rng mode: " + token);
 }
@@ -92,20 +94,65 @@ void apply_thread_override(int threads) {
 #endif
 }
 
-void print_mc_result(const quant::mc::McResult& res, bool json, bool show_ci) {
-    if (json) {
-        std::cout << "{\"price\":" << res.estimate.value << ",\"std_error\":" << res.estimate.std_error
-                  << ",\"ci_low\":" << res.estimate.ci_low << ",\"ci_high\":" << res.estimate.ci_high
-                  << "}\n";
+void check_mc_stat(const quant::mc::McStatistic& s, bool allow_point_estimate = false) {
+    if (!std::isfinite(s.value))
+        throw std::overflow_error("Non-finite Monte Carlo estimate");
+    if (allow_point_estimate && std::isnan(s.std_error) && std::isnan(s.ci_low) && std::isnan(s.ci_high))
+        return;
+    if (!std::isfinite(s.std_error) || !std::isfinite(s.ci_low) || !std::isfinite(s.ci_high))
+        throw std::overflow_error("Non-finite Monte Carlo uncertainty");
+}
+
+const char* rng_name(quant::rng::Mode mode) {
+    // The legacy mt19937 selector calls pcg64 in both MC engines.
+    return mode == quant::rng::Mode::Counter ? "counter" : "pcg64";
+}
+
+void print_mc_result(const quant::mc::McResult& res, bool show_ci) {
+    const auto& s = res.estimate;
+    std::cout << s.value;
+    if (std::isnan(s.std_error)) {
+        std::cout << " (one Sobol run";
+        if (show_ci)
+            std::cout << ", no confidence interval";
+        std::cout << ")\n";
     } else {
-        std::cout << res.estimate.value;
-        if (show_ci) {
-            std::cout << " +/- " << res.estimate.std_error << " (95% CI=[" << res.estimate.ci_low << ", "
-                      << res.estimate.ci_high << "])\n";
-        } else {
-            std::cout << " (se=" << res.estimate.std_error << ")\n";
-        }
+        std::cout << " (se=" << s.std_error;
+        if (show_ci)
+            std::cout << ", 95% CI=[" << s.ci_low << ", " << s.ci_high << "]";
+        std::cout << ")\n";
     }
+}
+
+// Leave the object open for the optional Greeks. Check every field before writing any JSON.
+void begin_mc_json(const quant::mc::McResult& res, const quant::mc::McParams& p, int actual_threads) {
+    using Qmc = quant::mc::McParams::Qmc;
+    const auto& s = res.estimate;
+    std::cout << std::setprecision(std::numeric_limits<double>::max_digits10) << "{\"price\":" << s.value;
+    if (std::isnan(s.std_error))
+        std::cout << R"(,"std_error":null,"ci_low":null,"ci_high":null)";
+    else
+        std::cout << ",\"std_error\":" << s.std_error << ",\"ci_low\":" << s.ci_low
+                  << ",\"ci_high\":" << s.ci_high;
+    std::cout << ",\"paths\":" << p.num_paths << ",\"seed\":" << p.seed
+              << ",\"antithetic\":" << (p.antithetic ? 1 : 0)
+              << ",\"control_variate\":" << (p.control_variate ? "true" : "false");
+    if (p.qmc == Qmc::None) {
+        std::cout << R"(,"sampler":"prng","rng":")" << rng_name(p.rng) << '"';
+    } else {
+        const bool fixed = p.qmc == Qmc::Sobol;
+        const auto seed = fixed || p.seed == 0 ? quant::qmc::SobolSequence::kDefaultShiftSeed : p.seed;
+        // Keep all 64 bits when read in a browser.
+        std::cout << R"(,"sampler":")" << (fixed ? "sobol" : "sobol_scrambled")
+                  << R"(","rng":"sobol","digital_shift_seed":")" << seed << '"';
+    }
+    int limit = 1;
+#ifdef QUANT_HAS_OPENMP
+    limit = omp_get_max_threads();
+#endif
+    std::cout << ",\"bridge\":\"" << (p.bridge == quant::mc::McParams::Bridge::None ? "none" : "bb")
+              << "\",\"steps\":" << p.num_steps << ",\"threads\":" << limit << R"(,"actual_threads":)"
+              << actual_threads;
 }
 
 void print_scalar(double value, bool json) {
@@ -183,7 +230,7 @@ void print_lsmc(const quant::american::LsmcResult& res, bool json) {
     }
 }
 
-template <class T> T american_count(std::string_view s) {
+template <class T> T parse_count(std::string_view s) {
     T value{};
     const auto* end = s.data() + s.size();
     auto parsed = std::from_chars(s.data(), end, value);
@@ -192,19 +239,75 @@ template <class T> T american_count(std::string_view s) {
     return value;
 }
 
-bool american_switch(std::string_view s) {
+bool parse_switch(std::string_view s) {
     if (s != "0" && s != "1")
         throw std::invalid_argument("Expected a 0 or 1 flag");
     return s == "1";
 }
 
-double american_number(const char* s) {
+double parse_finite(const char* s) {
     char* end = nullptr;
     errno = 0;
     const double value = std::strtod(s, &end);
     if (end == s || *end || errno == ERANGE || !std::isfinite(value))
         throw std::invalid_argument("Expected a finite number");
     return value;
+}
+
+struct McFlags {
+    bool json = false;
+    bool show_ci = false;
+    bool greeks = false;
+    int threads = 0;
+};
+
+int positive_int(std::string_view s) {
+    const int n = parse_count<int>(s);
+    if (n < 1)
+        throw std::invalid_argument("Expected a positive integer");
+    return n;
+}
+
+McFlags mc_flags(quant::mc::McParams& p, int first, int argc, char** argv, bool barrier) {
+    McFlags options;
+    for (int idx = first; idx < argc; ++idx) {
+        std::string flag = argv[idx];
+        if (flag == "--json")
+            options.json = true;
+        else if (flag == "--ci")
+            options.show_ci = true;
+        else if (!barrier && flag == "--greeks")
+            options.greeks = true;
+        else if (barrier && flag == "--cv")
+            std::cerr << "warning: barrier MC ignores --cv because the adjustment is biased "
+                         "on surviving paths\n";
+        else if (!barrier && flag == "--no_cv")
+            p.control_variate = false;
+        else if (flag.rfind("--sampler=", 0) == 0)
+            p.qmc = parse_qmc_sampler(flag.substr(10));
+        else if (flag.rfind("--bridge=", 0) == 0)
+            p.bridge = parse_bridge_mode(flag.substr(9));
+        else if (flag.rfind("--steps=", 0) == 0)
+            p.num_steps = positive_int(flag.substr(8));
+        else if (flag.rfind("--rng=", 0) == 0)
+            p.rng = parse_rng_mode(flag.substr(6));
+        else if (flag.rfind("--threads=", 0) == 0)
+            options.threads = positive_int(flag.substr(10));
+        else
+            throw std::invalid_argument("Unknown flag " + flag);
+    }
+    if (p.spot <= 0 || p.strike <= 0 || p.vol < 0 || p.time < 0)
+        throw std::invalid_argument(
+            "Spot and strike must be positive. Volatility and time cannot be negative.");
+    if (p.num_paths == 0 || (p.num_paths == 1 && (options.greeks || p.qmc == quant::mc::McParams::Qmc::None)))
+        throw std::invalid_argument("Use at least two paths or pairs for Monte Carlo with an error estimate");
+    if (p.qmc != quant::mc::McParams::Qmc::None &&
+        p.num_steps > static_cast<int>(quant::qmc::SobolSequence::kMaxSupportedDimension) / (barrier ? 2 : 1))
+        throw std::invalid_argument("Sobol supports up to 64 dimensions. Each barrier step uses two.");
+    if (options.greeks && (p.time == 0 || p.vol == 0))
+        throw std::invalid_argument("Monte Carlo Greeks require positive volatility and time");
+    apply_thread_override(options.threads);
+    return options;
 }
 
 int american_cli(int argc, char** argv) {
@@ -215,15 +318,14 @@ int american_cli(int argc, char** argv) {
         throw std::invalid_argument(
             "american <binomial|psor|lsmc> <call|put> <S> <K> <r> <q> <sigma> <T> ... [--json]");
     const std::string_view method = argv[2];
-    const quant::american::Params base{american_number(argv[4]), american_number(argv[5]),
-                                       american_number(argv[6]), american_number(argv[7]),
-                                       american_number(argv[8]), american_number(argv[9]),
+    const quant::american::Params base{parse_finite(argv[4]), parse_finite(argv[5]), parse_finite(argv[6]),
+                                       parse_finite(argv[7]), parse_finite(argv[8]), parse_finite(argv[9]),
                                        parse_option(argv[3])};
     std::cout << std::setprecision(std::numeric_limits<double>::max_digits10);
     if (method == "binomial") {
         if (argc != 11)
             throw std::invalid_argument("Expected <steps> [--json]");
-        print_scalar(quant::american::price_binomial_crr(base, american_count<int>(argv[10])), json);
+        print_scalar(quant::american::price_binomial_crr(base, parse_count<int>(argv[10])), json);
     } else if (method == "psor") {
         if (argc < 13 || argc > 19)
             throw std::invalid_argument("Expected <M> <N> <SmaxMult> [logspace] [neumann] [stretch] [omega] "
@@ -231,14 +333,14 @@ int american_cli(int argc, char** argv) {
         using Boundary = quant::pde::PdeParams::UpperBoundary;
         quant::american::PsorParams p{
             .base = base,
-            .grid = {american_count<int>(argv[10]), american_count<int>(argv[11]), american_number(argv[12])},
-            .log_space = argc <= 13 || american_switch(argv[13]),
+            .grid = {parse_count<int>(argv[10]), parse_count<int>(argv[11]), parse_finite(argv[12])},
+            .log_space = argc <= 13 || parse_switch(argv[13]),
             .upper_boundary =
-                (argc <= 14 || american_switch(argv[14])) ? Boundary::Neumann : Boundary::Dirichlet,
-            .stretch = argc > 15 ? american_number(argv[15]) : 2.0,
-            .omega = argc > 16 ? american_number(argv[16]) : 1.5,
-            .max_iterations = argc > 17 ? american_count<int>(argv[17]) : 8000,
-            .tolerance = argc > 18 ? american_number(argv[18]) : 1e-8};
+                (argc <= 14 || parse_switch(argv[14])) ? Boundary::Neumann : Boundary::Dirichlet,
+            .stretch = argc > 15 ? parse_finite(argv[15]) : 2.0,
+            .omega = argc > 16 ? parse_finite(argv[16]) : 1.5,
+            .max_iterations = argc > 17 ? parse_count<int>(argv[17]) : 8000,
+            .tolerance = argc > 18 ? parse_finite(argv[18]) : 1e-8};
         const auto result = quant::american::price_psor(p);
         print_psor(result, json);
         if (!result.converged) {
@@ -249,13 +351,60 @@ int american_cli(int argc, char** argv) {
         if (argc < 13 || argc > 14)
             throw std::invalid_argument("Expected <paths> <steps> <seed> [antithetic:0|1] [--json]");
         quant::american::LsmcParams p{.base = base,
-                                      .num_paths = american_count<std::uint64_t>(argv[10]),
-                                      .seed = american_count<std::uint64_t>(argv[12]),
-                                      .num_steps = american_count<int>(argv[11]),
-                                      .antithetic = argc == 14 && american_switch(argv[13])};
+                                      .num_paths = parse_count<std::uint64_t>(argv[10]),
+                                      .seed = parse_count<std::uint64_t>(argv[12]),
+                                      .num_steps = parse_count<int>(argv[11]),
+                                      .antithetic = argc == 14 && parse_switch(argv[13])};
         print_lsmc(quant::american::price_lsmc(p), json);
     } else {
         throw std::invalid_argument("Unknown American method");
+    }
+    return 0;
+}
+
+int asian_cli(int argc, char** argv) {
+    if (argc < 13)
+        throw std::invalid_argument(
+            "asian <arith|geom> <fixed|float> <S> <K> <r> <q> <sigma> <T> <paths> <steps> "
+            "<seed> [--no_cv] [--json]");
+    const std::string_view avg = argv[2], pay = argv[3];
+    if (avg != "arith" && avg != "geom")
+        throw std::invalid_argument("Expected arith or geom");
+    if (pay != "fixed" && pay != "float")
+        throw std::invalid_argument("Expected fixed or float");
+
+    quant::asian::McParams p{
+        .spot = parse_finite(argv[4]),
+        .strike = parse_finite(argv[5]),
+        .rate = parse_finite(argv[6]),
+        .dividend = parse_finite(argv[7]),
+        .vol = parse_finite(argv[8]),
+        .time = parse_finite(argv[9]),
+        .num_paths = parse_count<std::uint64_t>(argv[10]),
+        .seed = parse_count<std::uint64_t>(argv[12]),
+        .num_steps = parse_count<int>(argv[11]),
+        .payoff = pay == "fixed" ? quant::asian::Payoff::FixedStrike : quant::asian::Payoff::FloatingStrike,
+        .avg = avg == "arith" ? quant::asian::Average::Arithmetic : quant::asian::Average::Geometric};
+    bool json = false;
+    for (int idx = 13; idx < argc; ++idx) {
+        const std::string_view flag = argv[idx];
+        if (flag == "--no_cv")
+            p.use_geometric_cv = false;
+        else if (flag == "--json")
+            json = true;
+        else
+            throw std::invalid_argument("Unknown flag " + std::string(flag));
+    }
+    const auto res = quant::asian::price_mc(p);
+    if (!std::isfinite(res.std_error))
+        throw std::invalid_argument("Use at least two samples to report an Asian standard error");
+    if (json) {
+        std::cout << std::setprecision(std::numeric_limits<double>::max_digits10)
+                  << "{\"price\":" << res.value << ",\"std_error\":" << res.std_error
+                  << ",\"ci_low\":" << res.ci_low << ",\"ci_high\":" << res.ci_high << "}\n";
+    } else {
+        std::cout << res.value << " (se=" << res.std_error << ", 95% CI=[" << res.ci_low << ", "
+                  << res.ci_high << "])\n";
     }
     return 0;
 }
@@ -268,7 +417,7 @@ int main(int argc, char** argv) {
     if (argc <= 1) {
         std::cout << "quant-pricer-cpp " << quant::version_string() << "\n";
         std::cout << "Usage: quant_cli <engine> [params]\n";
-        std::cout << "Engines: bs, iv, mc, barrier, pde, american, digital, asian, heston, risk\n";
+        std::cout << "Engines: bs, iv, mc, barrier, pde, american, digital, asian, lookback, heston, risk\n";
         return 0;
     }
     std::string engine = argv[1];
@@ -335,157 +484,89 @@ int main(int argc, char** argv) {
         if (argc < 12) {
             std::cerr << "mc <S> <K> <r> <q> <sigma> <T> <paths> <seed> <antithetic:0|1> <qmc_mode> "
                          "[bridge_mode] [num_steps]"
-                         " [--sampler=] [--bridge=] [--steps=] [--rng=counter|mt19937] [--threads=] "
+                         " [--sampler=] [--bridge=] [--steps=] [--rng=counter|pcg64] [--threads=] [--no_cv] "
                          "[--greeks] [--ci] [--json]\n";
             return 1;
         }
-        quant::mc::McParams p{};
-        p.spot = std::atof(argv[2]);
-        p.strike = std::atof(argv[3]);
-        p.rate = std::atof(argv[4]);
-        p.dividend = std::atof(argv[5]);
-        p.vol = std::atof(argv[6]);
-        p.time = std::atof(argv[7]);
-        p.num_paths = static_cast<std::uint64_t>(std::atoll(argv[8]));
-        p.seed = static_cast<std::uint64_t>(std::atoll(argv[9]));
-        p.antithetic = std::atoi(argv[10]) != 0;
-        p.control_variate = true;
         try {
+            quant::mc::McParams p{};
+            p.spot = parse_finite(argv[2]);
+            p.strike = parse_finite(argv[3]);
+            p.rate = parse_finite(argv[4]);
+            p.dividend = parse_finite(argv[5]);
+            p.vol = parse_finite(argv[6]);
+            p.time = parse_finite(argv[7]);
+            p.num_paths = parse_count<std::uint64_t>(argv[8]);
+            p.seed = parse_count<std::uint64_t>(argv[9]);
+            p.antithetic = parse_switch(argv[10]);
+            p.control_variate = true;
             p.qmc = parse_qmc_sampler(argv[11]);
+            int next = 12;
+            if (argc > next && !starts_with_dash(argv[next]))
+                p.bridge = parse_bridge_mode(argv[next++]);
+            if (argc > next && !starts_with_dash(argv[next]))
+                p.num_steps = positive_int(argv[next++]);
+            const auto opts = mc_flags(p, next, argc, argv, false);
+            const bool show_ci = opts.show_ci;
+            int actual_threads = 0, greeks_threads = 0;
+            const auto res = quant::mc::detail::price_european_call(p, actual_threads);
+            check_mc_stat(res.estimate, p.qmc != quant::mc::McParams::Qmc::None);
+            std::optional<quant::mc::GreeksResult> greeks;
+            if (opts.greeks) {
+                greeks = quant::mc::detail::greeks_european_call(p, greeks_threads);
+                for (const auto& value :
+                     {greeks->delta, greeks->vega, greeks->gamma_lrm, greeks->gamma_mixed, greeks->theta})
+                    check_mc_stat(value);
+            }
+            if (opts.json) {
+                begin_mc_json(res, p, actual_threads);
+                if (greeks) {
+                    auto emit_stat = [&](const char* name, const quant::mc::McStatistic& stat) {
+                        std::cout << "\"" << name << "\":{"
+                                  << "\"value\":" << stat.value << ",\"std_error\":" << stat.std_error
+                                  << ",\"ci_low\":" << stat.ci_low << ",\"ci_high\":" << stat.ci_high << "}";
+                    };
+                    std::cout << R"(,"greeks_sampler":"prng","greeks_rng":")" << rng_name(p.rng)
+                              << R"(","greeks_actual_threads":)" << greeks_threads << R"(,"greeks":{)";
+                    emit_stat("delta", greeks->delta);
+                    std::cout << ",";
+                    emit_stat("vega", greeks->vega);
+                    std::cout << ",";
+                    emit_stat("gamma_lrm", greeks->gamma_lrm);
+                    std::cout << ",";
+                    // Keep the historical JSON key for readers of earlier releases.
+                    emit_stat("gamma_pathwise", greeks->gamma_mixed);
+                    std::cout << ",";
+                    emit_stat("theta", greeks->theta);
+                    std::cout << "}";
+                }
+                std::cout << "}\n";
+            } else {
+                print_mc_result(res, show_ci);
+                if (greeks) {
+                    auto print_stat = [&](const std::string& label, const quant::mc::McStatistic& stat) {
+                        std::cout << label << ": " << stat.value;
+                        if (show_ci) {
+                            std::cout << " +/- " << stat.std_error << " (95% CI=[" << stat.ci_low << ", "
+                                      << stat.ci_high << "])";
+                        } else {
+                            std::cout << " (se=" << stat.std_error << ")";
+                        }
+                        std::cout << "\n";
+                    };
+                    std::cout << "Greeks (pseudorandom draws):\n";
+                    print_stat("  Delta", greeks->delta);
+                    print_stat("  Vega", greeks->vega);
+                    print_stat("  Gamma (LR)", greeks->gamma_lrm);
+                    print_stat("  Gamma (mixed)", greeks->gamma_mixed);
+                    print_stat("  Theta", greeks->theta);
+                }
+            }
+            return 0;
         } catch (const std::exception& ex) {
             std::cerr << ex.what() << "\n";
             return 1;
         }
-        int next = 12;
-        if (argc > next && !starts_with_dash(argv[next])) {
-            try {
-                p.bridge = parse_bridge_mode(argv[next]);
-            } catch (const std::exception& ex) {
-                std::cerr << ex.what() << "\n";
-                return 1;
-            }
-            ++next;
-        }
-        if (argc > next && !starts_with_dash(argv[next])) {
-            p.num_steps = std::max(1, std::atoi(argv[next]));
-            ++next;
-        }
-
-        bool json = false;
-        bool show_ci = false;
-        bool compute_greeks = false;
-        int thread_override = -1;
-
-        for (int idx = next; idx < argc; ++idx) {
-            std::string flag = argv[idx];
-            if (flag == "--json") {
-                json = true;
-            } else if (flag == "--ci") {
-                show_ci = true;
-            } else if (flag == "--greeks") {
-                compute_greeks = true;
-            } else if (flag.rfind("--sampler=", 0) == 0) {
-                std::string value = flag.substr(10);
-                try {
-                    p.qmc = parse_qmc_sampler(value);
-                } catch (const std::exception& ex) {
-                    std::cerr << ex.what() << "\n";
-                    return 1;
-                }
-            } else if (flag.rfind("--bridge=", 0) == 0) {
-                std::string value = flag.substr(9);
-                try {
-                    p.bridge = parse_bridge_mode(value);
-                } catch (const std::exception& ex) {
-                    std::cerr << ex.what() << "\n";
-                    return 1;
-                }
-            } else if (flag.rfind("--steps=", 0) == 0) {
-                p.num_steps = std::max(1, std::atoi(flag.substr(8).c_str()));
-            } else if (flag.rfind("--rng=", 0) == 0) {
-                std::string value = flag.substr(6);
-                try {
-                    p.rng = parse_rng_mode(value);
-                } catch (const std::exception& ex) {
-                    std::cerr << ex.what() << "\n";
-                    return 1;
-                }
-            } else if (flag.rfind("--threads=", 0) == 0) {
-                thread_override = std::max(1, std::atoi(flag.substr(10).c_str()));
-            } else {
-                std::cerr << "Unknown flag " << flag << "\n";
-                return 1;
-            }
-        }
-
-        apply_thread_override(thread_override);
-        auto res = quant::mc::price_european_call(p);
-        std::optional<quant::mc::GreeksResult> greeks;
-        if (compute_greeks) {
-            greeks = quant::mc::greeks_european_call(p);
-        }
-        if (json) {
-            int threads_used = 1;
-#ifdef QUANT_HAS_OPENMP
-            threads_used = (thread_override > 0) ? thread_override : omp_get_max_threads();
-#else
-            (void)thread_override;
-#endif
-            std::cout << "{\"price\":" << res.estimate.value << ",\"std_error\":" << res.estimate.std_error
-                      << ",\"ci_low\":" << res.estimate.ci_low << ",\"ci_high\":" << res.estimate.ci_high
-                      << ",\"paths\":" << p.num_paths << ",\"seed\":" << p.seed
-                      << ",\"antithetic\":" << (p.antithetic ? 1 : 0) << ",\"sampler\":\""
-                      << (p.qmc == quant::mc::McParams::Qmc::None
-                              ? "prng"
-                              : (p.qmc == quant::mc::McParams::Qmc::Sobol ? "sobol" : "sobol_scrambled"))
-                      << "\""
-                      << ",\"bridge\":\"" << (p.bridge == quant::mc::McParams::Bridge::None ? "none" : "bb")
-                      << "\""
-                      << ",\"steps\":" << p.num_steps << ",\"rng\":\""
-                      << (p.rng == quant::rng::Mode::Counter ? "counter" : "mt19937") << "\""
-                      << ",\"threads\":" << threads_used;
-            if (greeks) {
-                auto emit_stat = [&](const char* name, const quant::mc::McStatistic& stat) {
-                    std::cout << "\"" << name << "\":{"
-                              << "\"value\":" << stat.value << ",\"std_error\":" << stat.std_error
-                              << ",\"ci_low\":" << stat.ci_low << ",\"ci_high\":" << stat.ci_high << "}";
-                };
-                std::cout << ",\"greeks\":{";
-                emit_stat("delta", greeks->delta);
-                std::cout << ",";
-                emit_stat("vega", greeks->vega);
-                std::cout << ",";
-                emit_stat("gamma_lrm", greeks->gamma_lrm);
-                std::cout << ",";
-                // Keep the historical JSON key for readers of earlier releases.
-                emit_stat("gamma_pathwise", greeks->gamma_mixed);
-                std::cout << ",";
-                emit_stat("theta", greeks->theta);
-                std::cout << "}";
-            }
-            std::cout << "}\n";
-        } else {
-            print_mc_result(res, false, show_ci);
-            if (greeks) {
-                auto print_stat = [&](const std::string& label, const quant::mc::McStatistic& stat) {
-                    std::cout << label << ": " << stat.value;
-                    if (show_ci) {
-                        std::cout << " +/- " << stat.std_error << " (95% CI=[" << stat.ci_low << ", "
-                                  << stat.ci_high << "])";
-                    } else {
-                        std::cout << " (se=" << stat.std_error << ")";
-                    }
-                    std::cout << "\n";
-                };
-                std::cout << "Greeks (LR/pathwise):\n";
-                print_stat("  Delta", greeks->delta);
-                print_stat("  Vega", greeks->vega);
-                print_stat("  Gamma (LR)", greeks->gamma_lrm);
-                print_stat("  Gamma (mixed)", greeks->gamma_mixed);
-                print_stat("  Theta", greeks->theta);
-            }
-        }
-        return 0;
     } else if (engine == "barrier") {
         if (argc < 4) {
             std::cerr << "barrier <bs|mc|pde> ...\n";
@@ -560,20 +641,20 @@ int main(int argc, char** argv) {
                 quant::OptionType opt = parse_option(argv[3]);
                 bool up = parse_barrier_dir(argv[4]);
                 bool out = parse_barrier_style(argv[5]);
-                double S = std::atof(argv[6]);
-                double K = std::atof(argv[7]);
-                double B = std::atof(argv[8]);
-                double rebate = std::atof(argv[9]);
-                double r = std::atof(argv[10]);
-                double q = std::atof(argv[11]);
-                double sigma = std::atof(argv[12]);
-                double T = std::atof(argv[13]);
-                std::uint64_t paths = static_cast<std::uint64_t>(std::atoll(argv[14]));
-                std::uint64_t seed = static_cast<std::uint64_t>(std::atoll(argv[15]));
-                bool antithetic = std::atoi(argv[16]) != 0;
+                double S = parse_finite(argv[6]);
+                double K = parse_finite(argv[7]);
+                double B = parse_finite(argv[8]);
+                double rebate = parse_finite(argv[9]);
+                double r = parse_finite(argv[10]);
+                double q = parse_finite(argv[11]);
+                double sigma = parse_finite(argv[12]);
+                double T = parse_finite(argv[13]);
+                std::uint64_t paths = parse_count<std::uint64_t>(argv[14]);
+                std::uint64_t seed = parse_count<std::uint64_t>(argv[15]);
+                bool antithetic = parse_switch(argv[16]);
                 std::string qmc_mode = argv[17];
                 std::string bridge_mode = argv[18];
-                int num_steps = std::atoi(argv[19]);
+                int num_steps = positive_int(argv[19]);
 
                 quant::BarrierSpec spec = build_spec(up, out, B, rebate);
                 quant::mc::McParams p{};
@@ -589,67 +670,17 @@ int main(int argc, char** argv) {
                 p.control_variate = false;
                 p.qmc = parse_qmc_sampler(qmc_mode);
                 p.bridge = parse_bridge_mode(bridge_mode);
-                p.num_steps = std::max(1, num_steps);
+                p.num_steps = num_steps;
 
-                bool json = false;
-                bool show_ci = false;
-                int thread_override = -1;
-                for (int idx = 20; idx < argc; ++idx) {
-                    std::string flag = argv[idx];
-                    if (flag == "--json") {
-                        json = true;
-                    } else if (flag == "--ci") {
-                        show_ci = true;
-                    } else if (flag == "--cv") {
-                        std::cerr << "warning: barrier MC ignores --cv because the adjustment is biased "
-                                     "on surviving paths\n";
-                    } else if (flag.rfind("--sampler=", 0) == 0) {
-                        p.qmc = parse_qmc_sampler(flag.substr(10));
-                    } else if (flag.rfind("--bridge=", 0) == 0) {
-                        p.bridge = parse_bridge_mode(flag.substr(9));
-                    } else if (flag.rfind("--steps=", 0) == 0) {
-                        p.num_steps = std::max(1, std::atoi(flag.substr(8).c_str()));
-                    } else if (flag.rfind("--rng=", 0) == 0) {
-                        try {
-                            p.rng = parse_rng_mode(flag.substr(6));
-                        } catch (const std::exception& ex) {
-                            std::cerr << ex.what() << "\n";
-                            return 1;
-                        }
-                    } else if (flag.rfind("--threads=", 0) == 0) {
-                        thread_override = std::max(1, std::atoi(flag.substr(10).c_str()));
-                    } else {
-                        std::cerr << "Unknown flag " << flag << "\n";
-                        return 1;
-                    }
-                }
-                apply_thread_override(thread_override);
-                auto res = quant::mc::price_barrier_option(p, K, opt, spec);
-                if (json) {
-                    int threads_used = 1;
-#ifdef QUANT_HAS_OPENMP
-                    threads_used = (thread_override > 0) ? thread_override : omp_get_max_threads();
-#else
-                    (void)thread_override;
-#endif
-                    std::cout << "{\"price\":" << res.estimate.value
-                              << ",\"std_error\":" << res.estimate.std_error
-                              << ",\"ci_low\":" << res.estimate.ci_low
-                              << ",\"ci_high\":" << res.estimate.ci_high << ",\"paths\":" << p.num_paths
-                              << ",\"seed\":" << p.seed << ",\"antithetic\":" << (p.antithetic ? 1 : 0)
-                              << ",\"sampler\":\""
-                              << (p.qmc == quant::mc::McParams::Qmc::None
-                                      ? "prng"
-                                      : (p.qmc == quant::mc::McParams::Qmc::Sobol ? "sobol"
-                                                                                  : "sobol_scrambled"))
-                              << "\""
-                              << ",\"bridge\":\""
-                              << (p.bridge == quant::mc::McParams::Bridge::None ? "none" : "bb") << "\""
-                              << ",\"steps\":" << p.num_steps << ",\"rng\":\""
-                              << (p.rng == quant::rng::Mode::Counter ? "counter" : "mt19937") << "\""
-                              << ",\"threads\":" << threads_used << "}\n";
+                const auto opts = mc_flags(p, 20, argc, argv, true);
+                int actual_threads = 0;
+                const auto res = quant::mc::detail::price_barrier_option(p, K, opt, spec, actual_threads);
+                check_mc_stat(res.estimate, p.qmc != quant::mc::McParams::Qmc::None);
+                if (opts.json) {
+                    begin_mc_json(res, p, actual_threads);
+                    std::cout << "}\n";
                 } else {
-                    print_mc_result(res, false, show_ci);
+                    print_mc_result(res, opts.show_ci);
                 }
             } catch (const std::exception& ex) {
                 std::cerr << ex.what() << "\n";
@@ -825,92 +856,59 @@ int main(int argc, char** argv) {
         print_scalar(price, json);
         return 0;
     } else if (engine == "asian") {
-        if (argc < 15) {
-            std::cerr << "asian <arith|geom> <fixed|float> <S> <K> <r> <q> <sigma> <T> <paths> <steps> "
-                         "<seed> [--no_cv] [--json]\n";
+        try {
+            return asian_cli(argc, argv);
+        } catch (const std::exception& ex) {
+            std::cerr << ex.what() << "\n";
             return 1;
         }
-        std::string avg = argv[2];
-        std::string pay = argv[3];
-        quant::asian::McParams p{.spot = std::atof(argv[4]),
-                                 .strike = std::atof(argv[5]),
-                                 .rate = std::atof(argv[6]),
-                                 .dividend = std::atof(argv[7]),
-                                 .vol = std::atof(argv[8]),
-                                 .time = std::atof(argv[9]),
-                                 .num_paths = static_cast<std::uint64_t>(std::atoll(argv[10])),
-                                 .seed = static_cast<std::uint64_t>(std::atoll(argv[12])),
-                                 .num_steps = std::max(1, std::atoi(argv[11])),
-                                 .antithetic = true,
-                                 .use_geometric_cv = true,
-                                 .payoff = (pay == "fixed") ? quant::asian::Payoff::FixedStrike
-                                                            : quant::asian::Payoff::FloatingStrike,
-                                 .avg = (avg == "arith") ? quant::asian::Average::Arithmetic
-                                                         : quant::asian::Average::Geometric};
-        bool json = false;
-        for (int idx = 13; idx < argc; ++idx) {
-            std::string flag = argv[idx];
-            if (flag == "--no_cv")
-                p.use_geometric_cv = false;
-            else if (flag == "--json")
-                json = true;
-            else {
-                std::cerr << "Unknown flag " << flag << "\n";
-                return 1;
-            }
-        }
-        auto res = quant::asian::price_mc(p);
-        if (json) {
-            std::cout << "{\"price\":" << res.value << ",\"std_error\":" << res.std_error
-                      << ",\"ci_low\":" << res.ci_low << ",\"ci_high\":" << res.ci_high << "}\n";
-        } else {
-            std::cout << res.value << " (se=" << res.std_error << ", 95% CI=[" << res.ci_low << ", "
-                      << res.ci_high << "])\n";
-        }
-        return 0;
     } else if (engine == "lookback") {
-        if (argc < 14) {
-            std::cerr << "lookback <fixed|float> <call|put> <S> <K> <r> <q> <sigma> <T> <paths> <steps> "
-                         "<seed> [--no_anti] [--json]\n";
+        try {
+            if (argc < 13)
+                throw std::invalid_argument(
+                    "lookback <fixed|float> <call|put> <S> <K> <r> <q> <sigma> <T> <paths> <steps> "
+                    "<seed> [--no_anti] [--json]");
+            const std::string_view kind = argv[2];
+            if (kind != "fixed" && kind != "float")
+                throw std::invalid_argument("Expected fixed or float");
+            quant::lookback::McParams p{.spot = parse_finite(argv[4]),
+                                        .strike = parse_finite(argv[5]),
+                                        .rate = parse_finite(argv[6]),
+                                        .dividend = parse_finite(argv[7]),
+                                        .vol = parse_finite(argv[8]),
+                                        .time = parse_finite(argv[9]),
+                                        .num_paths = parse_count<std::uint64_t>(argv[10]),
+                                        .seed = parse_count<std::uint64_t>(argv[12]),
+                                        .num_steps = parse_count<int>(argv[11]),
+                                        .opt = parse_option(argv[3]),
+                                        .type = kind == "fixed" ? quant::lookback::Type::FixedStrike
+                                                                : quant::lookback::Type::FloatingStrike};
+            bool json = false;
+            for (int idx = 13; idx < argc; ++idx) {
+                const std::string_view flag = argv[idx];
+                if (flag == "--no_anti")
+                    p.antithetic = false;
+                else if (flag == "--json")
+                    json = true;
+                else
+                    throw std::invalid_argument("Unknown flag " + std::string(flag));
+            }
+            if (p.num_paths == 1 && p.spot > 0 && p.time > 0 && p.vol > 0)
+                throw std::invalid_argument("Use at least two samples to report a lookback standard error");
+            const auto res = quant::lookback::price_mc(p);
+            if (json) {
+                std::cout << std::setprecision(std::numeric_limits<double>::max_digits10)
+                          << "{\"price\":" << res.value << ",\"std_error\":" << res.std_error
+                          << ",\"ci_low\":" << res.ci_low << ",\"ci_high\":" << res.ci_high << "}\n";
+            } else {
+                std::cout << res.value << " (se=" << res.std_error << ", 95% CI=[" << res.ci_low << ", "
+                          << res.ci_high << "])\n";
+            }
+            return 0;
+        } catch (const std::exception& ex) {
+            std::cerr << ex.what() << "\n";
             return 1;
         }
-        std::string kind = argv[2];
-        quant::OptionType opt = parse_option(argv[3]);
-        quant::lookback::McParams p{.spot = std::atof(argv[4]),
-                                    .strike = std::atof(argv[5]),
-                                    .rate = std::atof(argv[6]),
-                                    .dividend = std::atof(argv[7]),
-                                    .vol = std::atof(argv[8]),
-                                    .time = std::atof(argv[9]),
-                                    .num_paths = static_cast<std::uint64_t>(std::atoll(argv[10])),
-                                    .seed = static_cast<std::uint64_t>(std::atoll(argv[12])),
-                                    .num_steps = std::max(1, std::atoi(argv[11])),
-                                    .antithetic = true,
-                                    .use_bridge = true,
-                                    .opt = opt,
-                                    .type = (kind == "fixed") ? quant::lookback::Type::FixedStrike
-                                                              : quant::lookback::Type::FloatingStrike};
-        bool json = false;
-        for (int idx = 13; idx < argc; ++idx) {
-            std::string flag = argv[idx];
-            if (flag == "--no_anti")
-                p.antithetic = false;
-            else if (flag == "--json")
-                json = true;
-            else {
-                std::cerr << "Unknown flag " << flag << "\n";
-                return 1;
-            }
-        }
-        auto res = quant::lookback::price_mc(p);
-        if (json) {
-            std::cout << "{\"price\":" << res.value << ",\"std_error\":" << res.std_error
-                      << ",\"ci_low\":" << res.ci_low << ",\"ci_high\":" << res.ci_high << "}\n";
-        } else {
-            std::cout << res.value << " (se=" << res.std_error << ", 95% CI=[" << res.ci_low << ", "
-                      << res.ci_high << "])\n";
-        }
-        return 0;
     } else if (engine == "heston") {
         if (argc < 15) {
             std::cerr << "heston <kappa> <theta> <sigma_v> <rho> <v0> <S> <K> <r> <q> <T> <paths> <steps> "
@@ -994,39 +992,26 @@ int main(int argc, char** argv) {
         }
         return 0;
     } else if (engine == "risk") {
-        if (argc < 10) {
+        if ((argc != 11 && argc != 12) || std::string_view(argv[2]) != "gbm" ||
+            (argc == 12 && std::string_view(argv[11]) != "--json")) {
             std::cerr << "risk gbm <S> <mu> <sigma> <T_years> <position> <sims> <seed> <alpha> [--json]\n";
             return 1;
         }
-        std::string method = argv[2];
-        if (method != "gbm") {
-            std::cerr << "Unknown risk method\n";
+        try {
+            const auto res = quant::risk::var_cvar_gbm(
+                parse_finite(argv[3]), parse_finite(argv[4]), parse_finite(argv[5]), parse_finite(argv[6]),
+                parse_finite(argv[7]), parse_count<unsigned long>(argv[8]),
+                parse_count<unsigned long>(argv[9]), parse_finite(argv[10]));
+            std::cout << std::setprecision(std::numeric_limits<double>::max_digits10);
+            if (argc == 12)
+                std::cout << "{\"var\":" << res.var << ",\"cvar\":" << res.cvar << "}\n";
+            else
+                std::cout << "VaR=" << res.var << ", CVaR=" << res.cvar << "\n";
+            return 0;
+        } catch (const std::exception& ex) {
+            std::cerr << ex.what() << '\n';
             return 1;
         }
-        double S = std::atof(argv[3]);
-        double mu = std::atof(argv[4]);
-        double sig = std::atof(argv[5]);
-        double T = std::atof(argv[6]);
-        double pos = std::atof(argv[7]);
-        unsigned long sims = static_cast<unsigned long>(std::atol(argv[8]));
-        unsigned long seed = static_cast<unsigned long>(std::atol(argv[9]));
-        double alpha = std::atof(argv[10]);
-        bool json = false;
-        for (int idx = 11; idx < argc; ++idx) {
-            std::string flag = argv[idx];
-            if (flag == "--json")
-                json = true;
-            else {
-                std::cerr << "Unknown flag " << flag << "\n";
-                return 1;
-            }
-        }
-        auto res = quant::risk::var_cvar_gbm(S, mu, sig, T, pos, sims, seed, alpha);
-        if (json)
-            std::cout << "{\"var\":" << res.var << ",\"cvar\":" << res.cvar << "}\n";
-        else
-            std::cout << "VaR=" << res.var << ", CVaR=" << res.cvar << "\n";
-        return 0;
     }
     std::cerr << "Unknown engine: " << engine << "\n";
     return 1;

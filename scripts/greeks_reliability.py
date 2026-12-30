@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""
-Assess Monte Carlo Greek estimator reliability under GBM.
+"""Compare Monte Carlo delta and gamma with the Black–Scholes call.
 
-Compares pathwise, likelihood-ratio, and finite-difference estimators for Delta
-and Gamma over an increasing number of simulated paths. Outputs:
-
-  * docs/artifacts/greeks_reliability.csv — table with estimates and standard errors
-  * docs/artifacts/greeks_reliability.png — micro-figure (StdErr vs N, log axes)
+At each path count, all methods share the same normal draws. Each new
+count uses the next batch of draws from the seeded generator. The CSV
+gives the mean and its standard error, plus the variance of individual
+path contributions. The figure compares precision across sample sizes
+and the estimates against their analytic values at the largest count.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -16,7 +16,7 @@ import shlex
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List
+from typing import Iterable
 
 import matplotlib
 
@@ -24,7 +24,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from manifest_utils import ARTIFACTS_ROOT, describe_inputs, update_run
+from manifest_utils import ARTIFACTS_ROOT, update_run
+from matplotlib.ticker import MaxNLocator, NullLocator
 
 
 @dataclass(frozen=True)
@@ -59,8 +60,12 @@ def _delta_fd(
 def _gamma_lr(
     payoff: np.ndarray, z: np.ndarray, spec: McSpec, discount: float
 ) -> np.ndarray:
-    denom = (spec.spot * spec.vol) ** 2 * spec.time
-    return discount * payoff * ((z * z - 1.0) / denom)
+    # Holding the terminal price fixed, the second density derivative
+    # includes the derivative of the 1/spot factor in the delta weight.
+    # Dropping that term adds delta / spot to the expected gamma.
+    vol_time = spec.vol * math.sqrt(spec.time)
+    weight = (z * z - 1.0 - vol_time * z) / (spec.spot * vol_time) ** 2
+    return discount * payoff * weight
 
 
 def _gamma_fd(
@@ -78,7 +83,7 @@ def _simulate(
     n_paths: int,
     rng: np.random.Generator,
     spec: McSpec,
-) -> Dict[str, np.ndarray]:
+) -> dict[str, np.ndarray]:
     z = rng.standard_normal(n_paths)
     drift = (spec.rate - spec.dividend - 0.5 * spec.vol * spec.vol) * spec.time
     diffusion = spec.vol * math.sqrt(spec.time) * z
@@ -105,8 +110,8 @@ def _simulate(
     return samples
 
 
-def _summaries(n_paths: int, samples: Dict[str, np.ndarray]) -> List[Dict[str, float]]:
-    rows: List[Dict[str, float]] = []
+def _summaries(n_paths: int, samples: dict[str, np.ndarray]) -> list[dict[str, float]]:
+    rows: list[dict[str, float]] = []
     for key, values in samples.items():
         greek = "delta" if key.startswith("delta") else "gamma"
         mean = float(np.mean(values))
@@ -125,34 +130,144 @@ def _summaries(n_paths: int, samples: Dict[str, np.ndarray]) -> List[Dict[str, f
     return rows
 
 
-def _plot(df: pd.DataFrame, output_png: Path) -> None:
+def _analytic(spec: McSpec) -> dict[str, float]:
+    """Spot derivatives of the Black–Scholes call with continuous dividends."""
+    vol_time = spec.vol * math.sqrt(spec.time)
+    carry = (spec.rate - spec.dividend) * spec.time
+    d1 = (math.log(spec.spot / spec.strike) + carry) / vol_time + 0.5 * vol_time
+    discount = math.exp(-spec.dividend * spec.time)
+    return {
+        "delta": discount * 0.5 * math.erfc(-d1 / math.sqrt(2.0)),
+        "gamma": discount
+        * math.exp(-0.5 * d1**2)
+        / (math.sqrt(2.0 * math.pi) * spec.spot * vol_time),
+    }
+
+
+def _figure(df: pd.DataFrame, spec: McSpec):
     if df.empty:
         raise ValueError("No data to plot for Greeks reliability.")
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4), sharey=False)
-    for ax, greek in zip(axes, ["delta", "gamma"]):
-        subset = df[df["greek"] == greek]
-        for method, frame in subset.groupby("method"):
-            frame = frame.sort_values("N")
-            ax.loglog(
-                frame["N"],
-                frame["std_error"],
-                marker="o",
-                linewidth=1.5,
-                label=method.replace("_", " "),
+    methods = {
+        "fd": ("Central difference", "#24669a", "s"),
+        "pathwise": ("Pathwise", "#087760", "o"),
+        "lr": ("Likelihood ratio", "#ac4e1d", "D"),
+    }
+    ink, muted, grid = "#18353b", "#435f65", "#d6e0e0"
+    counts = sorted(df["N"].unique())
+    n = counts[-1]
+    refs = _analytic(spec)
+    fig, axes = plt.subplots(2, 2, figsize=(11, 6.4))
+    fig.subplots_adjust(
+        left=0.092, right=0.965, top=0.72, bottom=0.145, wspace=0.73, hspace=0.62
+    )
+    fig.text(
+        0.035,
+        0.922,
+        "Delta and gamma for a European call",
+        fontsize=18,
+        color=ink,
+        weight="bold",
+    )
+    fig.text(
+        0.035,
+        0.865,
+        f"Spot {spec.spot:g}   ·   Strike {spec.strike:g}   ·   {12 * spec.time:g} months"
+        f"   ·   Volatility {spec.vol:.0%}   ·   Rate {spec.rate:.1%}   ·   Dividend yield {spec.dividend:.0%}",
+        fontsize=10.5,
+        color=muted,
+    )
+    fig.text(
+        0.035,
+        0.79,
+        "Standard error by path count",
+        fontsize=12,
+        color=ink,
+        weight="bold",
+    )
+    fig.text(
+        0.517, 0.79, f"Estimates at {n:,} paths", fontsize=12, color=ink, weight="bold"
+    )
+
+    for (left, right), (greek, ref) in zip(axes, refs.items()):
+        group = df[df["greek"] == greek]
+        for ax in (left, right):
+            ax.spines[:].set_visible(False)
+            ax.tick_params(length=0, colors=muted, labelsize=9, pad=6)
+            ax.set_axisbelow(True)
+        left.set_title(greek.title(), loc="left", fontsize=11, color=ink)
+        left.grid(axis="y", color=grid, linewidth=0.7)
+        left.yaxis.set_major_locator(MaxNLocator(4))
+        if len(counts) > 1:
+            left.set_xscale("log")
+        # Keep closely spaced custom counts from generating overlaid labels.
+        ticks = [counts[0]]
+        for k in counts[1:]:
+            if math.log(k / ticks[-1]) >= 0.17 * math.log(n / counts[0]):
+                ticks.append(k)
+        if ticks[-1] != n:
+            ticks[-1] = n
+        left.set_xticks(ticks, [f"{k:,}" for k in ticks])
+        left.xaxis.set_minor_locator(NullLocator())
+        right.axvline(ref, color=muted, linewidth=1, linestyle="--")
+        right.set_title(
+            f"Black–Scholes {greek}  {ref:.5f}", loc="left", fontsize=11, color=ink
+        )
+        right.xaxis.set_major_locator(MaxNLocator(4))
+        labels = []
+        for suffix, (label, color, marker) in methods.items():
+            values = group[group["method"] == f"{greek}_{suffix}"].sort_values(
+                "N", kind="stable"
             )
-        ax.set_title(f"{greek.capitalize()} estimator std. error")
-        ax.set_xlabel("Paths (N)")
-        ax.set_ylabel("Std error")
-        ax.grid(which="both", linestyle="--", linewidth=0.6, alpha=0.4)
-        ax.legend(fontsize=7)
-    fig.tight_layout()
-    output_png.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_png, dpi=180)
-    plt.close(fig)
+            if values.empty:
+                continue
+            # The two delta curves nearly coincide. Draw the pathwise point
+            # inside the square so both estimates remain visible.
+            style = {
+                "marker": marker,
+                "color": color,
+                "ms": 7 if suffix == "fd" else 4,
+                "markerfacecolor": "none" if suffix == "fd" else color,
+                "markeredgewidth": 1.2,
+            }
+            left.plot(values["N"], values["std_error"], linewidth=1.6, **style)
+            last = values.iloc[-1]
+            right.errorbar(
+                last["estimate"],
+                len(labels),
+                xerr=1.959963984540054 * last["std_error"],
+                linewidth=1.7,
+                capsize=3,
+                **style,
+            )
+            labels.append(label)
+        left.set_ylim(0, 1.1 * group["std_error"].max() or 1)
+        right.set_yticks(range(len(labels)), labels)
+        right.set_ylim(len(labels) - 0.55, -0.55)
+        right.margins(x=0.12)
+    fig.text(
+        0.035,
+        0.035,
+        "Dashed lines mark analytic values. The 95% normal intervals reflect sampling error alone."
+        f" Central differences use a ±{spec.bump:.0%} spot change.",
+        fontsize=9.3,
+        color=muted,
+    )
+    return fig
+
+
+def _plot(df: pd.DataFrame, output_png: Path, spec: McSpec = McSpec()) -> None:
+    fig = _figure(df, spec)
+    try:
+        output_png.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(output_png, dpi=180)
+    finally:
+        plt.close(fig)
 
 
 def _parse_args() -> argparse.Namespace:
-    ap = argparse.ArgumentParser(description="Monte Carlo Greeks reliability sweep.")
+    ap = argparse.ArgumentParser(
+        description="Compare simulated call delta and gamma with Black–Scholes."
+    )
     ap.add_argument(
         "--fast", action="store_true", help="Use a short path grid for CI/PR workflows."
     )
@@ -161,7 +276,7 @@ def _parse_args() -> argparse.Namespace:
         nargs="*",
         type=int,
         default=[],
-        help="Custom list of path counts (overrides --fast defaults).",
+        help="Path counts of at least two. Overrides the default grid.",
     )
     ap.add_argument(
         "--seed", type=int, default=2024, help="RNG seed for reproducibility."
@@ -188,27 +303,33 @@ def _path_grid(args: argparse.Namespace) -> Iterable[int]:
 
 def main() -> None:
     args = _parse_args()
+    counts = list(_path_grid(args))
+    if any(n < 2 for n in counts):
+        raise SystemExit("At least two paths are needed to estimate a standard error.")
+    if Path(args.output_png).resolve() == Path(args.output_csv).resolve():
+        raise SystemExit("Choose distinct paths for the CSV and figure.")
     spec = McSpec()
     rng = np.random.default_rng(args.seed)
-    rows: List[Dict[str, float]] = []
-    for n_paths in _path_grid(args):
+    rows: list[dict[str, float]] = []
+    for n_paths in counts:
         samples = _simulate(n_paths, rng, spec)
         rows.extend(_summaries(n_paths, samples))
 
-    df = pd.DataFrame(rows).sort_values(["greek", "method", "N"])
+    df = pd.DataFrame(rows).sort_values(["greek", "method", "N"], kind="stable")
     output_csv = Path(args.output_csv)
     output_csv.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(output_csv, index=False, float_format="%.8f")
 
     output_png = Path(args.output_png)
-    _plot(df, output_png)
+    _plot(df, output_png, spec)
 
     command = shlex.join([sys.executable] + sys.argv)
     manifest_entry = {
         "command": command,
         "seed": args.seed,
         "fast": bool(args.fast),
-        "paths": list(_path_grid(args)),
+        "paths": counts,
+        "analytic": _analytic(spec),
         "spec": spec.__dict__,
         "output_csv": str(output_csv),
         "output_png": str(output_png),

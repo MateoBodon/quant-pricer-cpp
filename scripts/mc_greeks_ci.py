@@ -99,8 +99,8 @@ def _records(result: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _plot_intervals(df: pd.DataFrame, paths: int, seed: int):
-    # The CLI rounds each endpoint independently. Use the reported limits
-    # directly, including asymmetric intervals and intervals rounded to a point.
+    # Draw the actual limits. Archived CLI results can have rounded or
+    # asymmetric endpoints.
     panels = (
         (["delta"], "Price change per unit of spot"),
         (["vega"], "Price change per unit of volatility (1.00)"),
@@ -115,9 +115,10 @@ def _plot_intervals(df: pd.DataFrame, paths: int, seed: int):
         gridspec_kw={"height_ratios": [1, 1, 1.6, 1]},
     )
     fig.suptitle(
-        f"Monte Carlo Greeks  ·  {paths:,} antithetic pairs  ·  seed {seed}\n"
-        "Nominal 95% intervals  ·  Rounded CLI bounds  ·  Separate scales",
+        "European call sensitivities\n"
+        f"Approximate 95% intervals from {paths:,} antithetic pairs",
         fontsize=13,
+        color="#162e43",
     )
     indexed = df.set_index("greek")
     for ax, (keys, unit) in zip(axes, panels):
@@ -142,7 +143,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--quant-cli", help="Path to quant_cli executable")
     ap.add_argument(
-        "--fast", action="store_true", help="Halve the number of paths for CI pipelines"
+        "--fast", action="store_true", help="Use the smaller path grid for CI"
     )
     ap.add_argument(
         "--scenario-grid", type=Path, help="Path to frozen scenario grid JSON"
