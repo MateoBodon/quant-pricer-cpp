@@ -19,6 +19,19 @@ commands:
 
 # Known Issues
 
+## Reusing calibration reports
+
+Earlier commands could overwrite an input surface or mix an old
+summary with a newer daily fit. If a rerun failed or two output
+paths coincided, recover the original inputs before
+[rebuilding the series](../data/README.md#repeating-a-run).
+
+The current commands stage the report and replace its files one
+at a time. Use one writer per destination, including the manifest.
+After a crash during replacement, rebuild the report in a fresh
+directory. The input schema cannot establish whether two surfaces
+refer to the same asset.
+
 ## Inferring volatility near the price bounds
 
 An earlier `bs` command could erase the time value of a call or

@@ -17,6 +17,12 @@ commands:
 
 ## Unreleased regression checks
 
+Reversing the two input files in the [Heston comparison](../data/README.md#fit-several-dates)
+used to change the optimizer’s starting points. On the same machine
+the revised command returned identical estimates in either order.
+The [regression](../tests/test_heston_series_fast.py) changes only
+the date on a copy of the mathematical input.
+
 The [seven-day call](../docs/product/IMPLIED_VOLATILITY.md) at
 spot 100, strike 90, zero rates and no dividends now recovers
 the 20% annual volatility used to price it. The old command

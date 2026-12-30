@@ -86,7 +86,10 @@ extension comes from an earlier build, reinstall from this checkout.
 The [curve and simulation checks](Validation.md#heston-prices-and-simulation-error)
 cover short expiries and alternative treatments of negative variance.
 The [calibration guide](../data/README.md) describes parameter limits
-and the differences between full and fast fits.
+and the differences between full and fast fits. To compare dates,
+[fit the surfaces together](../data/README.md#fit-several-dates)
+and keep the starting points fixed. Use the CSV to locate the
+parameters and residuals for each date.
 
 ## Timing and sampling error
 

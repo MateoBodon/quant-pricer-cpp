@@ -20,7 +20,7 @@ import json
 import math
 import shlex
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Iterable, Tuple
@@ -31,7 +31,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from manifest_utils import ARTIFACTS_ROOT, describe_inputs, update_run
+from heston_files import dated_files, stage_report
+from manifest_utils import ARTIFACTS_ROOT, MANIFEST_PATH, update_run
 from matplotlib.ticker import PercentFormatter
 from scipy.optimize import brentq, least_squares
 from scipy.special import expit, ndtr, roots_legendre
@@ -801,7 +802,12 @@ def _plot_smiles(
 
 
 def save_calibration_outputs(
-    df: pd.DataFrame, metrics: dict, output_dir: Path, fast: bool
+    df: pd.DataFrame,
+    metrics: dict,
+    output_dir: Path,
+    fast: bool,
+    *,
+    staged: dict[Path, Path] | None = None,
 ) -> dict:
     params = metrics["params"]
     params_tuple: Params = (
@@ -842,10 +848,11 @@ def save_calibration_outputs(
         )
     ):
         raise ValueError("Surface and repriced calibration errors disagree")
-    date_str = df["date"].iloc[0].isoformat().replace("-", "")
-    params_path = output_dir / f"params_{date_str}.json"
-    fig_path = output_dir / f"fit_{date_str}.png"
-    csv_path = output_dir / f"fit_{date_str}.csv"
+    params_path, fig_path, csv_path = dated_files(output_dir, df["date"].iloc[0])
+
+    # Record the published filenames in JSON even while drawing into staging.
+    def write_to(path: Path) -> Path:
+        return path if staged is None else staged[path]
 
     market_iv = df["mid_iv"].to_numpy()
     abs_vol_error = np.abs(np.array(model_vols) - market_iv)
@@ -864,9 +871,9 @@ def save_calibration_outputs(
     metrics_out["figure"] = str(fig_path)
     metrics_out["table"] = str(csv_path)
     encoded = json.dumps(metrics_out, indent=2, allow_nan=False)
-    _plot_smiles(df, model_vols, fig_path, fast=fast)
-    table.to_csv(csv_path, index=False, float_format="%.17g")
-    params_path.write_text(encoded + "\n")
+    _plot_smiles(df, model_vols, write_to(fig_path), fast=fast)
+    table.to_csv(write_to(csv_path), index=False, float_format="%.17g")
+    write_to(params_path).write_text(encoded + "\n")
 
     return {
         "params_path": params_path,
@@ -875,6 +882,71 @@ def save_calibration_outputs(
         "model_vols": model_vols,
         "model_prices": model_prices,
     }
+
+
+def add_fit_options(ap: argparse.ArgumentParser) -> None:
+    ap.add_argument(
+        "--metric",
+        choices=["price", "vol"],
+        default=CalibrationConfig.metric,
+        help="Loss on price (default) or implied volatility",
+    )
+    ap.add_argument(
+        "--fast",
+        action="store_true",
+        help="Keep up to three strikes at each end of every expiry, including both sides. Skip full-fit accuracy checks.",
+    )
+    ap.add_argument(
+        "--seed",
+        type=int,
+        default=CalibrationConfig.seed,
+        help="Reuse the same restart seed for each surface (default 7)",
+    )
+    ap.add_argument(
+        "--retries",
+        type=int,
+        default=CalibrationConfig.retries,
+        help="Number of starts per surface (default 4)",
+    )
+    ap.add_argument(
+        "--max-evals",
+        type=int,
+        default=CalibrationConfig.max_evals,
+        help="Max function evaluations per restart",
+    )
+    ap.add_argument(
+        "--weight",
+        choices=["iv", "vega", "bidask"],
+        default=CalibrationConfig.weight_mode,
+        help="Divide price errors by IV, vega or the bid/ask spread. Volatility fits require iv.",
+    )
+    ap.add_argument(
+        "--feller-warn",
+        action="store_true",
+        help="Emit warning if Feller condition is violated",
+    )
+    ap.add_argument(
+        "--param-transform",
+        choices=["none", "exp", "sigmoid"],
+        default=CalibrationConfig.param_transform,
+        help="Internal transform used for optimizer stability",
+    )
+    ap.add_argument(
+        "--skip-manifest", action="store_true", help="Suppress manifest updates"
+    )
+
+
+def fit_options(args: argparse.Namespace) -> CalibrationConfig:
+    return CalibrationConfig(
+        fast=args.fast,
+        max_evals=args.max_evals,
+        retries=args.retries,
+        seed=args.seed,
+        metric=args.metric,
+        weight_mode=args.weight,
+        feller_warn=args.feller_warn,
+        param_transform=args.param_transform,
+    )
 
 
 def main() -> None:
@@ -887,107 +959,75 @@ def main() -> None:
         default=str(ARTIFACTS_ROOT / "heston"),
         help="Directory for calibration artifacts",
     )
-    ap.add_argument(
-        "--metric",
-        choices=["price", "vol"],
-        default="price",
-        help="Calibration loss metric",
-    )
-    ap.add_argument(
-        "--fast",
-        action="store_true",
-        help="Keep up to three strikes at each end of every expiry, including both sides. Skip full-fit accuracy checks.",
-    )
-    ap.add_argument("--seed", type=int, default=7, help="Random seed for restarts")
-    ap.add_argument("--retries", type=int, default=4, help="Number of random restarts")
-    ap.add_argument(
-        "--max-evals",
-        type=int,
-        default=200,
-        help="Max function evaluations per restart",
-    )
-    ap.add_argument(
-        "--weight",
-        choices=["iv", "vega", "bidask"],
-        default="iv",
-        help="Divide price errors by IV, vega or the bid/ask spread. Volatility fits require iv.",
-    )
-    ap.add_argument(
-        "--feller-warn",
-        action="store_true",
-        help="Emit warning if Feller condition is violated",
-    )
-    ap.add_argument(
-        "--param-transform",
-        choices=["none", "exp", "sigmoid"],
-        default="none",
-        help="Internal transform used for optimizer stability",
-    )
-    ap.add_argument(
-        "--skip-manifest", action="store_true", help="Suppress manifest updates"
-    )
+    add_fit_options(ap)
     args = ap.parse_args()
 
-    df = pd.read_csv(args.input)
-    config = CalibrationConfig(
-        fast=args.fast,
-        max_evals=args.max_evals,
-        retries=args.retries,
-        seed=args.seed,
-        metric=args.metric,
-        weight_mode=args.weight,
-        feller_warn=args.feller_warn,
-        param_transform=args.param_transform,
-    )
+    config = fit_options(args)
+    input_path = Path(args.input)
     output_dir = Path(args.output_dir)
+    day = trade_date(pd.read_csv(input_path, usecols=["date"])["date"])
+    targets = list(dated_files(output_dir, day))
+    with stage_report([input_path], targets, write_manifest=not args.skip_manifest) as (
+        staged,
+        sources,
+    ):
+        df = pd.read_csv(input_path)
+        if trade_date(df["date"]) != day:
+            raise ValueError("Input date changed before calibration")
+        metrics, surface, diagnostics = calibrate_surface(df, config)
+        metrics["diagnostics"] = diagnostics
+        metrics["settings"] = asdict(config)
+        warnings = diagnostics["warnings"]
+        for warning in warnings:
+            print(warning)
 
-    metrics, surface, diagnostics = calibrate_surface(df, config)
-    metrics["diagnostics"] = diagnostics
-    warnings = diagnostics["warnings"]
-    for warning in warnings:
-        print(warning)
+        metrics_with_input = dict(metrics)
+        metrics_with_input["input"] = args.input
+        outputs = save_calibration_outputs(
+            surface, metrics_with_input, output_dir, args.fast, staged=staged
+        )
 
-    metrics_with_input = dict(metrics)
-    metrics_with_input["input"] = args.input
-    outputs = save_calibration_outputs(
-        surface, metrics_with_input, output_dir, args.fast
-    )
-
-    command = shlex.join([sys.executable] + sys.argv)
-    manifest_entry = {
-        "date": surface["date"].iloc[0].isoformat(),
-        "input": args.input,
-        "fast": bool(args.fast),
-        "metric": args.metric,
-        "seed": args.seed,
-        "retries": args.retries,
-        "max_evals": args.max_evals,
-        "weight_mode": config.weight_mode,
-        "param_transform": config.param_transform,
-        "rmse_price": float(metrics["rmse_price"]),
-        "rmse_vol": float(metrics["rmse_vol"]),
-        "rmspe_price": float(metrics["rmspe_price"]),
-        "rmspe_price_pct": float(metrics["rmspe_price_pct"]),
-        "rmspe_vol": float(metrics["rmspe_vol"]),
-        "rmspe_vol_pct": float(metrics["rmspe_vol_pct"]),
-        "feller": float(metrics["feller"]),
-        "n_obs": int(metrics["n_obs"]),
-        "n_strikes": int(metrics["n_strikes"]),
-        "n_maturities": int(metrics["n_maturities"]),
-        "cost": float(metrics["cost"]),
-        "nit": int(metrics["nit"]),
-        "params": metrics["params"],
-        "params_json": str(outputs["params_path"]),
-        "figure": str(outputs["figure_path"]),
-        "table": str(outputs["table_path"]),
-        "inputs": describe_inputs([args.input]),
-        "csv_rows": int(len(surface)),
-        "command": command,
-        "diagnostics": diagnostics,
-        "warnings": warnings,
-    }
-    if not args.skip_manifest:
-        update_run("heston", manifest_entry, append=True, id_field="date")
+        command = shlex.join([sys.executable] + sys.argv)
+        manifest_entry = {
+            "date": surface["date"].iloc[0].isoformat(),
+            "input": args.input,
+            "fast": bool(args.fast),
+            "metric": args.metric,
+            "seed": args.seed,
+            "retries": args.retries,
+            "max_evals": args.max_evals,
+            "weight_mode": config.weight_mode,
+            "param_transform": config.param_transform,
+            "rmse_price": float(metrics["rmse_price"]),
+            "rmse_vol": float(metrics["rmse_vol"]),
+            "rmspe_price": float(metrics["rmspe_price"]),
+            "rmspe_price_pct": float(metrics["rmspe_price_pct"]),
+            "rmspe_vol": float(metrics["rmspe_vol"]),
+            "rmspe_vol_pct": float(metrics["rmspe_vol_pct"]),
+            "feller": float(metrics["feller"]),
+            "n_obs": int(metrics["n_obs"]),
+            "n_strikes": int(metrics["n_strikes"]),
+            "n_maturities": int(metrics["n_maturities"]),
+            "cost": float(metrics["cost"]),
+            "nit": int(metrics["nit"]),
+            "params": metrics["params"],
+            "params_json": str(outputs["params_path"]),
+            "figure": str(outputs["figure_path"]),
+            "table": str(outputs["table_path"]),
+            "inputs": sources,
+            "csv_rows": int(len(surface)),
+            "command": command,
+            "diagnostics": diagnostics,
+            "warnings": warnings,
+        }
+        if not args.skip_manifest:
+            update_run(
+                "heston",
+                manifest_entry,
+                append=True,
+                id_field="date",
+                staged_path=staged[MANIFEST_PATH],
+            )
 
     params_path = outputs["params_path"]
     fig_path = outputs["figure_path"]

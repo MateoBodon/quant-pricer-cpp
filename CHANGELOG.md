@@ -11,6 +11,16 @@
 
 ## Unreleased
 
+- The [Heston series commands](data/README.md#fit-several-dates)
+  now use the same loss and starting points as a single fit.
+  The plot previously defaulted to volatility loss. Pass
+  `--metric vol` to keep that choice. Both commands now use seed 7
+  with four starts on every date. The table command saves daily
+  files under `table_runs` by default.
+- The calibration commands reject overlapping paths and finish
+  every fit and figure before replacing an earlier report.
+  The comparison shows when an estimate reaches a fitting limit.
+
 - `quant_cli bs` and `iv` preserve full precision for the next
   command. Both reject malformed numbers and invalid option types.
   A failed inversion exits with an error and leaves standard output

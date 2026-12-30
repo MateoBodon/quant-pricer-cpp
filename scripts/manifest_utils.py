@@ -220,13 +220,16 @@ def ensure_metadata(manifest: Dict[str, Any]) -> Dict[str, Any]:
     return manifest
 
 
-def save_manifest(manifest: Dict[str, Any]) -> None:
+def save_manifest(manifest: Dict[str, Any], *, staged_path: Path | None = None) -> None:
     manifest = ensure_metadata(manifest)
     manifest = _relativize_value(manifest)
     if _is_canonical_manifest(MANIFEST_PATH):
         manifest = _scrub_manifest(manifest)
-    MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
-    MANIFEST_PATH.write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
+    # Scrubbing depends on the final destination even when a report stages
+    # its manifest alongside the figures and CSVs before installing them.
+    destination = staged_path if staged_path is not None else MANIFEST_PATH
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
 
 
 def describe_inputs(paths: Iterable[str | Path]) -> List[Dict[str, Any]]:
@@ -251,6 +254,8 @@ def update_run(
     data: Dict[str, Any],
     append: bool = False,
     id_field: str | None = None,
+    *,
+    staged_path: Path | None = None,
 ) -> Dict[str, Any]:
     manifest = load_manifest()
     runs = manifest.setdefault("runs", {})
@@ -266,7 +271,7 @@ def update_run(
         runs[key] = items
     else:
         runs[key] = data
-    save_manifest(manifest)
+    save_manifest(manifest, staged_path=staged_path)
     return runs[key]
 
 

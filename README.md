@@ -164,6 +164,11 @@ volatility. Use `heston_call_metrics_grid` for every combination.
 Both functions share a process-wide four-worker budget. Inspect
 `heston_analytic_batch_policy()` for the worker limits.
 
+To [compare fits across dates](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/data/README.md#fit-several-dates),
+supply one option surface per date. The optimizer starts from the
+same guesses each time. Check where an estimate reaches a limit
+before interpreting a flat stretch of the chart.
+
 <a name="check-the-assumptions"></a>
 
 ## Numerical limits
