@@ -354,8 +354,16 @@ PYBIND11_MODULE(pyquant_pricer, m) {
           "Price change per unit of annual volatility. Multiply by 0.01 for a percentage point.",
           py::arg("S"), py::arg("K"), py::arg("r"), py::arg("q"), py::arg("sigma"), py::arg("T"));
     m.def("bs_iv_call", &quant::bs::implied_vol_call,
-          "Annual Black–Scholes volatility implied by a European call price.", py::arg("S"), py::arg("K"),
-          py::arg("r"), py::arg("q"), py::arg("T"), py::arg("price"));
+          "Annual Black–Scholes volatility for an exact call price before expiry. The zero-volatility price "
+          "maps to zero. The discounted spot has no finite inverse. Invalid inputs and unresolved roots "
+          "return NaN. A rounded quote may have lost its time value.",
+          py::arg("S"), py::arg("K"), py::arg("r"), py::arg("q"), py::arg("T"), py::arg("price"));
+
+    m.def("bs_iv_put", &quant::bs::implied_vol_put,
+          "Annual Black–Scholes volatility for an exact put price before expiry. The zero-volatility price "
+          "maps to zero. The discounted strike has no finite inverse. Invalid inputs and unresolved roots "
+          "return NaN. A rounded quote may have lost its time value.",
+          py::arg("S"), py::arg("K"), py::arg("r"), py::arg("q"), py::arg("T"), py::arg("price"));
 
     // Monte Carlo: price and Greeks
     m.def("mc_european_call", &quant::mc::price_european_call,

@@ -39,7 +39,8 @@ double option_price(const VanillaPosition& position) {
 
 PositionRisk position_risk(const VanillaPosition& position) {
     const bool call = position.type == OptionType::Call;
-    double price;
+    // Scenario P&L and position risk must start from the same price, even in the tails.
+    const double price = option_price(position);
     double delta;
     double gamma;
     double vega;
@@ -47,8 +48,6 @@ PositionRisk position_risk(const VanillaPosition& position) {
     double rho;
     const double sqrt_time = std::sqrt(position.time);
     if (position.time <= 0.0 || position.volatility * sqrt_time <= lognormal::narrow_width) {
-        // Use the same exercise and small-time-value calculation as scalar repricing.
-        price = option_price(position);
         delta = call ? quant::bs::delta_call(position.spot, position.strike, position.rate, position.dividend,
                                              position.volatility, position.time)
                      : quant::bs::delta_put(position.spot, position.strike, position.rate, position.dividend,
@@ -66,7 +65,7 @@ PositionRisk position_risk(const VanillaPosition& position) {
                    : quant::bs::rho_put(position.spot, position.strike, position.rate, position.dividend,
                                         position.volatility, position.time);
     } else {
-        // Fused analytic path: every price/Greek shares one d1/d2 and discount calculation.
+        // The five Greeks share one pair of normal arguments and discount factors.
         const double d1 =
             (std::log(position.spot / position.strike) +
              (position.rate - position.dividend + 0.5 * position.volatility * position.volatility) *
@@ -83,7 +82,6 @@ PositionRisk position_risk(const VanillaPosition& position) {
         if (call) {
             const double cdf_d1 = quant::bs::normal_cdf(d1);
             const double cdf_d2 = quant::bs::normal_cdf(d2);
-            price = position.spot * discount_dividend * cdf_d1 - position.strike * discount_rate * cdf_d2;
             delta = discount_dividend * cdf_d1;
             theta = carry_theta + position.dividend * position.spot * discount_dividend * cdf_d1 -
                     position.rate * position.strike * discount_rate * cdf_d2;
@@ -91,8 +89,6 @@ PositionRisk position_risk(const VanillaPosition& position) {
         } else {
             const double cdf_minus_d1 = quant::bs::normal_cdf(-d1);
             const double cdf_minus_d2 = quant::bs::normal_cdf(-d2);
-            price = position.strike * discount_rate * cdf_minus_d2 -
-                    position.spot * discount_dividend * cdf_minus_d1;
             delta = -discount_dividend * cdf_minus_d1;
             theta = carry_theta - position.dividend * position.spot * discount_dividend * cdf_minus_d1 +
                     position.rate * position.strike * discount_rate * cdf_minus_d2;
@@ -162,12 +158,13 @@ ScenarioResult scenario_pnl(const std::vector<VanillaPosition>& positions,
         throw std::overflow_error("portfolio scenario detail matrix is too large");
     }
 
-    std::vector<double> base_values;
-    base_values.reserve(position_count);
+    std::vector<double> base_prices;
+    base_prices.reserve(position_count);
     double base_portfolio_value = 0.0;
     for (const auto& position : positions) {
-        const double value = position.quantity * option_price(position);
-        base_values.push_back(value);
+        const double premium = option_price(position);
+        base_prices.push_back(premium);
+        const double value = position.quantity * premium;
         base_portfolio_value += value;
     }
 
@@ -201,7 +198,9 @@ ScenarioResult scenario_pnl(const std::vector<VanillaPosition>& positions,
             shocked.rate += shock.rate_shift;
             shocked.dividend += shock.dividend_shift;
             shocked.time = std::max(0.0, shocked.time - shock.time_elapsed);
-            const double pnl = shocked.quantity * option_price(shocked) - base_values[position_index];
+            // Difference the premiums first. A fused multiply-subtract against a rounded
+            // holding value can otherwise report P&L even when the premium is unchanged.
+            const double pnl = shocked.quantity * (option_price(shocked) - base_prices[position_index]);
             total_pnl += pnl;
             if (include_position_pnl) {
                 result.position_pnl[scenario_index * position_count + position_index] = pnl;

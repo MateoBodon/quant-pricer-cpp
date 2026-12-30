@@ -116,11 +116,14 @@ double rho_call(double S, double K, double r, double q, double sigma, double T);
 /// Change in put price per unit of continuous annual interest rate.
 double rho_put(double S, double K, double r, double q, double sigma, double T);
 
-/// Solve for annual volatility from a call price. The lower endpoint is 1e-6.
-/// The upper bracket starts at 5 and can expand. A price below the discounted
-/// intrinsic bound beyond tolerance or above the expanded bracket returns NaN.
+/// Infer annual volatility from an exact call price before expiry.
+/// The price at zero volatility maps to zero if it is below the discounted
+/// spot. The discounted spot itself has no finite inverse. Returns NaN for
+/// invalid inputs, prices outside these bounds or unresolved numerical roots.
+/// Rounding a quote to the lower bound can erase positive time value.
 double implied_vol_call(double S, double K, double r, double q, double T, double price);
-/// Solve for annual volatility from a put price with the same bracket as implied_vol_call.
+/// Infer annual volatility from a put price under the same conventions as
+/// implied_vol_call. The upper bound for a put is the discounted strike.
 double implied_vol_put(double S, double K, double r, double q, double T, double price);
 
 } // namespace quant::bs

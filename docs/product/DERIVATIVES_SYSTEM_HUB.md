@@ -61,7 +61,10 @@ pays intrinsic value at the shocked spot. It does not simulate the path
 to that date or assign a probability to the shock.
 
 **Results.** `base_portfolio_value` gives the starting value.
-`portfolio_pnl` has one entry per shock. The optional `position_pnl`
+`portfolio_pnl` has one entry per shock. The current source subtracts
+the starting premium from the new one, then multiplies the change
+by the signed quantity. This keeps the change exactly zero when
+the price stays fixed. The optional `position_pnl`
 matrix has a row for each shock and a column for each position.
 With `detail=False`, the default, that field is `None`. For 20,000
 positions and 16 shocks the totals occupy 128 bytes. Position detail

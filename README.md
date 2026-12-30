@@ -51,7 +51,8 @@ and **24** for holding to expiry.
 
 The [v0.4.0 wheels](https://github.com/MateoBodon/quant-pricer-cpp/releases/tag/v0.4.0)
 predate the corrections to sensitivities, early exercise, barriers,
-Asian options, Sobol sampling, Heston pricing and risk statistics.
+Asian options, Sobol sampling, Heston pricing, implied volatility
+and risk statistics.
 The version string is still 0.4.0.
 Record the commit from `git rev-parse HEAD` with your results.
 
@@ -101,10 +102,25 @@ build/quant_cli bs 98 100 0.05 0.01 0 1 call --json
 build/quant_cli bs 99 100 0.05 0.01 0 1 call --json
 ```
 
-The two call prices print as 1.90194 and 2.89199.
+The two call prices round to 1.90194 and 2.89199.
 The [build guide](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/RUNBOOK.md)
 covers linking from CMake, running the full suite and diagnosing a stale
 installation.
+
+## Implied volatility from a rounded price
+
+A seven-day European call with spot 100, strike 90 and no interest
+or dividends is worth 10.00004397 at 20% annual volatility. Earlier
+builds printed 10. Passing that number back to the solver gave
+0.0001%. The command now keeps enough digits to recover 20%.
+
+If the original quote was only precise to the nearest cent, 10.00
+fits a range from zero to about 28.90%. [Change the quote precision](https://mateobodon.github.io/quant-pricer-cpp/docs/images/implied-volatility.html)
+or [compute both limits](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/product/IMPLIED_VOLATILITY.md).
+
+With just one day left, even the full call price rounds to 10 in
+double precision. The corresponding put keeps the time value.
+Use `bs_iv_put` on that price to recover the original volatility.
 
 ## Check a simulation against a known price
 
@@ -179,4 +195,4 @@ for open questions.
 
 Codex prepared the guides and implemented and tested the corrections
 to sensitivities, exercise decisions, Heston pricing and calibration,
-Monte Carlo estimates and risk statistics.
+implied volatility, Monte Carlo estimates and risk statistics.

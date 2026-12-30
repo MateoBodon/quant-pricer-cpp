@@ -40,6 +40,34 @@ TEST(PortfolioRisk, PositionAndPortfolioValuesMatchScalarAnalytics) {
     EXPECT_DOUBLE_EQ(result.totals.rho, result.positions[0].rho + result.positions[1].rho);
 }
 
+TEST(PortfolioRisk, RiskAndScenariosUseTheSamePremium) {
+    // A zero shock can return zero even when two paths disagree on the starting price.
+    for (double days : {1., 7.}) {
+        const double time = days / 365.;
+        for (double strike : {90., 100., 110.}) {
+            for (auto type : {OptionType::Call, OptionType::Put}) {
+                const VanillaPosition v{type, 1., 100., strike, 0., 0., .2, time};
+                const auto risk = quant::portfolio::price_risk({v});
+                const auto stress = quant::portfolio::scenario_pnl({v}, {{0., 0., 0., 0., 0.}});
+                const quant::bs::Params p{100., strike, 0., 0., .2, time};
+                const double premium =
+                    type == OptionType::Call ? quant::bs::call_price(p) : quant::bs::put_price(p);
+                EXPECT_GT(premium, 0.);
+                EXPECT_EQ(risk.positions[0].price, premium);
+                EXPECT_EQ(risk.totals.value, stress.base_portfolio_value);
+            }
+        }
+    }
+}
+
+TEST(PortfolioRisk, VolatilityCannotChangeAnExpiredPayoff) {
+    const VanillaPosition expired{OptionType::Call, -23.7, 100., 90., 0., 0., 0., 0.};
+    const MarketShock shock{0., .1, 0., 0., 0.};
+    const auto result = quant::portfolio::scenario_pnl({expired}, {shock}, true);
+    EXPECT_EQ(result.position_pnl[0], 0.);
+    EXPECT_EQ(result.portfolio_pnl[0], 0.);
+}
+
 TEST(PortfolioRisk, ZeroShockIsExactlyZeroAndDetailSumsInOrder) {
     const std::vector<VanillaPosition> positions{call(), put(), call(-0.25)};
     const std::vector<MarketShock> shocks{{0.0, 0.0, 0.0, 0.0, 0.0},

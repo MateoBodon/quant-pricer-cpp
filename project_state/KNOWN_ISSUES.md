@@ -19,6 +19,21 @@ commands:
 
 # Known Issues
 
+## Inferring volatility near the price bounds
+
+An earlier `bs` command could erase the time value of a call or
+round it below the discounted exercise value. Reprice from the
+original inputs if available. Otherwise [invert the range](../docs/product/IMPLIED_VOLATILITY.md)
+consistent with the recorded precision. At full precision a price
+can still round to a bound. Use the out-of-the-money contract when
+its price retains more information. If the bounds coincide, the
+inverse returns `NaN`.
+
+The v0.4.0 release used a separate calculation for portfolio risk.
+When reproducing the low-order digits of a position price or a
+scenario change, use the same build for both. The archived timings
+apply to that release.
+
 ## January 2026 validation archive
 
 GitHub shows only `max` for the first highlight in the archived

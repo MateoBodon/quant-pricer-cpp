@@ -247,6 +247,12 @@ add_test(
 set_tests_properties(heston_numerics_fast PROPERTIES LABELS "FAST")
 
 add_test(
+  NAME mills_ratio_fast
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_mills.py
+)
+set_tests_properties(mills_ratio_fast PROPERTIES LABELS "FAST")
+
+add_test(
   NAME cli_smoke_fast
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_cli_fast.py
           --quant-cli $<TARGET_FILE:quant_cli>

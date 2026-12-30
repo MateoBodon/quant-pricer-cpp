@@ -11,6 +11,21 @@
 
 ## Unreleased
 
+- `quant_cli bs` and `iv` preserve full precision for the next
+  command. Both reject malformed numbers and invalid option types.
+  A failed inversion exits with an error and leaves standard output
+  empty. The [solver](docs/product/IMPLIED_VOLATILITY.md) accepts
+  zero volatility at a distinct lower bound and resolves small
+  positive premiums without a fixed annual volatility floor.
+  Python now exposes `bs_iv_put` alongside `bs_iv_call`. Use the
+  out-of-the-money option when the other price has rounded to its
+  exercise value.
+
+- Portfolio risk and scenario analysis use the same premium as the
+  single-option functions. Scenario gains and losses now apply the
+  signed quantity to the price change. A contract whose price stays
+  fixed contributes zero, even with fractional holdings.
+
 - The [validation guide](docs/ValidationHighlights.md) compares four
   strikes. New reports show both errors, explain the sampling assumptions
   and identify incomplete source labels. If a required comparison fails,
