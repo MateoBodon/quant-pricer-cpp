@@ -17,6 +17,12 @@ commands:
 
 ## Unreleased regression checks
 
+The [seven-day call](../docs/product/IMPLIED_VOLATILITY.md) at
+spot 100, strike 90, zero rates and no dividends now recovers
+the 20% annual volatility used to price it. The old command
+printed 10, giving 0.0001% after inversion. Rounding to cents
+would still leave a range from zero to about 28.90%.
+
 At seven days the [Heston calls](../docs/Results.md#heston-prices-across-strikes)
 now fall from 0.004485 at strike 106 to 0.000202 at 108. The earlier
 build gave 0.000774 and 0.002076. The [QuantLib comparison](../docs/Validation.md#heston-prices-and-simulation-error)

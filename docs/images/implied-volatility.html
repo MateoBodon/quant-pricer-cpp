@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Implied volatility after rounding · Quant Pricer</title>
+<style>
+:root{--paper:#fcfdfb;--ink:#133536;--muted:#466261;--line:#c7d9d3;--soft:#edf4f0;--curve:#006956;--bar:#48897e;--reference:#aa4614;--focus:#7038b2}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:var(--paper);color:var(--ink);font:16px/1.48 system-ui,sans-serif;margin:0;font-variant-numeric:tabular-nums}
+body>div:first-child:has(>a[href*="/commit/"]){background:var(--soft)!important;color:var(--muted)!important;text-align:center}
+body>div:first-child a{color:var(--curve)!important}
+main{max-width:1090px;margin:auto;padding:0 clamp(18px,4vw,54px) 42px}
+nav,.state,.legend,.controls,.steps,.choices,.ticks,.next{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+nav{gap:1.3rem;border-bottom:1px solid var(--line);padding:17px 0;font-size:.93rem}
+a{color:var(--curve);text-underline-offset:.2em}
+nav a:first-child{margin-right:auto;text-decoration:none;font-weight:720}
+h1{font:540 clamp(2.05rem,4.6vw,3.5rem)/1.04 Georgia,serif;letter-spacing:-.035em;margin:.61em 0 .29em}
+p{margin:0;max-width:72ch;text-wrap:pretty}
+.intro{color:var(--muted);font-size:1.04rem}
+.controls{justify-content:space-between;margin:1.5rem 0 1rem;gap:1.2rem}
+label,.heading,button,legend,summary{font-weight:570}
+button,summary,input,.choices label{cursor:pointer}
+button,input{font:inherit;color:inherit;accent-color:var(--curve)}
+button,.choices label{display:inline-grid;place-items:center;min-width:44px;min-height:44px;padding:6px .88rem;border:1px solid #8ca9a1;border-radius:6px;background:white}
+button:hover:enabled,.choices label:hover{background:var(--soft)}
+.steps button{padding:0;font-size:1.35rem}
+button:disabled{opacity:.37;cursor:default}
+:focus-visible,input:focus-visible+label{outline:3px solid var(--focus);outline-offset:3px}
+fieldset{border:none;padding:0;margin:0;min-width:0}
+legend{float:left;padding:.6rem .85rem .6rem 0}
+.choices,.steps{gap:.38rem}
+.choices input{position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
+.choices label{font-size:.94rem}
+.choices input:checked+label{color:white;background:var(--curve);border-color:var(--curve)}
+.steps output{min-width:4.1em;text-align:center;font-weight:680}
+.steps label{margin-right:.46rem}
+.state{background:var(--soft);border-radius:6px;padding:1.1rem 1.45rem;display:grid;grid-template-columns:1fr 1.42fr 1.5fr;gap:1.15rem}
+.state small{font-size:.9rem;color:var(--muted);display:block;margin-bottom:.23rem}
+.state b{display:block;font-size:clamp(1.44rem,3vw,2.12rem);font-weight:640;letter-spacing:-.035em;line-height:1.22;white-space:nowrap}
+.state .value{color:var(--curve)}
+.state p{font-size:.95rem;min-height:3lh}
+.legend{margin:1.35rem 0 .75rem;gap:.35rem 1.45rem;font-size:.94rem}
+.legend span{display:flex;align-items:center;gap:.5rem}
+.legend span:before{content:"";display:inline-block;background:var(--bar);height:16px;width:9px;border-radius:2px}
+.legend .dot:before{width:7px;height:7px;background:var(--curve);border-radius:50%}
+.legend span:last-child:before{width:23px;height:0;border-top:2px dashed var(--reference);background:none}
+.plot{--gutter:3.1rem;position:relative;margin-left:var(--gutter);isolation:isolate}
+#grid{position:relative;height:clamp(205px,29vh,304px);margin-top:1.5rem;cursor:crosshair;touch-action:pan-y;user-select:none}
+#grid .tick{position:absolute;width:100%;left:0;border-top:1px solid var(--line);z-index:0;pointer-events:none}
+#grid .tick span{position:absolute;right:calc(100% + .72rem);top:0;transform:translateY(-55%);font-size:.82rem;color:var(--muted)}
+#grid .tick.ref{border-top:2px dashed var(--reference);z-index:3}
+#grid .tick.ref span{color:var(--reference);font-weight:640}
+.column{width:calc(100% / 30);position:absolute;inset-block:0;cursor:pointer}
+.column i{position:absolute;left:24%;right:24%;background:var(--bar);border-radius:2px}
+.column:hover{background:rgba(0,105,86,.08)}
+.column.current{background:rgba(0,105,86,.11);border-inline:1px solid rgba(0,105,86,.32)}
+.column.current i{background:var(--curve);left:10%;right:10%}
+.column i.narrow{z-index:4;background:none}
+.column i.narrow:after{content:"";position:absolute;left:50%;top:50%;width:clamp(5px,.58vw,7px);aspect-ratio:1;translate:-50% -50%;background:var(--curve);outline:1px solid var(--paper);border-radius:50%}
+.column.current i.narrow:after{outline:2px solid var(--ink)}
+.ticks{height:1.55rem;position:relative;font-size:.8rem;color:var(--muted)}
+.ticks span{position:absolute;transform:translateX(-50%)}
+.range{margin-inline:calc(100% / 60 - 10px)}
+#days{width:100%;height:40px;margin:0;display:block;background:none;appearance:none}
+#days::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:#b4cdc4}
+#days::-webkit-slider-thumb{appearance:none;width:20px;height:20px;border-radius:50%;background:var(--curve);margin-top:-8px}
+#days::-moz-range-track{height:4px;border-radius:4px;background:#b4cdc4}
+#days::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:var(--curve);border:none}
+.xname{display:block;text-align:center;font-size:.84rem;margin:-3px 0 .95rem;color:var(--muted)}
+.next{border-top:1px solid var(--line);padding:1.05rem 0;gap:1rem;justify-content:space-between}
+.next p{max-width:63ch}
+.next button{font-size:.93rem;font-weight:580}
+details{border-block-start:1px solid var(--line);padding:.18rem 0}
+summary{padding:.69rem 0;color:var(--curve)}
+details p{margin:.45rem 0 1rem}
+table{width:100%;border-collapse:collapse;font-size:.92rem}
+th,td{text-align:right;padding:.48rem .55rem;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}
+tr.chosen{background:var(--soft)}
+caption{text-align:left;margin-bottom:.6rem;color:var(--muted)}
+@media(max-width:900px){
+.state{grid-template-columns:1fr 1.28fr;gap:.6rem 1rem}.state p{grid-column:1/-1}
+.controls{gap:.75rem}.choices label{padding-inline:.72rem}
+}
+@media(max-width:682px){
+main{padding-inline:16px}nav{gap:.8rem;font-size:.88rem;padding:12px 0}
+h1{font-size:clamp(1.9rem,7.5vw,2.45rem);max-width:18ch}
+.intro{font-size:.93rem}.controls{margin:1.1rem 0 .72rem;display:grid;grid-template-columns:minmax(0,1fr);gap:.62rem}
+legend{float:none;padding:0 0 .3rem;font-size:.88rem}.choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
+.choices label{padding:4px .2rem;font-size:.89rem}
+.steps{font-size:.92rem}.steps label{margin-right:auto}
+.state{padding:.84rem .94rem}.state small{font-size:.8rem}
+.state b{font-size:clamp(1.18rem,4.9vw,1.55rem)}
+.state p,.next p,details p{font-size:.91rem}
+.legend{margin-top:1.05rem;gap:.35rem 1rem;font-size:.81rem}
+.plot{--gutter:2.6rem;margin-right:9px}#grid{height:196px;margin-top:1.25rem}
+#grid .tick span{font-size:.75rem;right:calc(100% + .45rem)}
+.column.current{border:none}.next{gap:.55rem}th,td{padding:.48rem .14rem;font-size:.8rem}
+}
+@media(max-width:390px){
+main{padding-inline:13px}.state{gap:.63rem;padding:.72rem}.state b{font-size:1.08rem}
+.state small{font-size:.76rem}.legend{font-size:.76rem;gap:.46rem .8rem}.choices label{font-size:.82rem}
+#grid{height:166px}th,td{font-size:.76rem}nav{font-size:.81rem}
+}
+@media(max-width:360px){
+.state.precise b{font-size:.9rem}.state.precise{grid-template-columns:auto minmax(0,1fr)}
+}
+@media(min-width:901px) and (max-width:1000px){.state.precise b{font-size:1.6rem}}
+@media(prefers-contrast:more){.column i{background:#10473d}.column.current{outline:2px solid currentColor}}
+@media(forced-colors:active){.column i,.column i.narrow:after,.legend span:before{background:CanvasText;forced-color-adjust:none}.column.current{outline:2px solid Highlight}}
+</style>
+</head>
+<body>
+<main>
+<nav aria-label="Pricing resources">
+<a href="https://github.com/MateoBodon/quant-pricer-cpp">Quant Pricer</a>
+<a href="https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/product/IMPLIED_VOLATILITY.md">Method</a>
+<a href="https://github.com/MateoBodon/quant-pricer-cpp/blob/main/python/examples/quote_precision.py">Python code</a>
+</nav>
+<h1>Implied volatility after rounding</h1>
+<p class="intro">A European call on a $100 stock has a $90 strike. The Black–Scholes formula uses 20% annual volatility, no dividends and a zero interest rate.</p>
+<noscript><p>With seven days left, the price rounds to $10.00. To the nearest cent, that quote fits annual volatilities from zero to about 28.90%. The <a href="https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/product/IMPLIED_VOLATILITY.md">calculation</a> also works without JavaScript.</p></noscript>
+<section id="viewer" aria-label="Quote precision" hidden>
+<div class="controls">
+<fieldset><legend>Round to</legend>
+<div class="choices">
+<input name="digits" id="cents" type="radio" value="2" checked><label for="cents">$0.01</label>
+<input name="digits" id="fine" type="radio" value="4"><label for="fine">$0.0001</label>
+<input name="digits" id="micro" type="radio" value="6"><label for="micro">$0.000001</label>
+</div>
+</fieldset>
+<div class="steps">
+<label for="days">Time to expiry</label>
+<button id="less" type="button" aria-label="One day less">−</button>
+<output id="term" for="days"></output>
+<button id="more" type="button" aria-label="One day more">+</button>
+</div>
+</div>
+<div class="state" aria-live="polite" aria-atomic="true">
+<div><small id="priceLabel">Rounded price</small><b id="price"></b></div>
+<div><small>Annual volatility range</small><b class="value" id="limits"></b></div>
+<p id="finding"></p>
+</div>
+<div class="legend" aria-hidden="true"><span>Range</span><span class="dot">Narrow range</span><span>20% input</span></div>
+<div class="plot">
+<div id="grid" role="img"></div>
+<div class="ticks" aria-hidden="true"></div>
+<div class="range"><input type="range" min="1" max="30" step="1" id="days" value="7"></div>
+<span class="xname" aria-hidden="true">Days to expiry</span>
+</div>
+<div class="next"><p id="transition"></p><button id="compare" type="button"></button></div>
+<details id="method"><summary>How the price determines the range</summary>
+<p id="calculation"></p>
+<p>A call is worth at least the $10 difference between spot and strike under these terms. Its price increases with volatility. Inverting the two price limits therefore gives the two volatility limits. A price exactly halfway between increments rounds up, so the upper limit is excluded.</p>
+<p>Each bar shows the range that fits one quote, using a 365-day year. A dot marks the midpoint when the range is narrower than one percentage point. The <a href="https://github.com/MateoBodon/quant-pricer-cpp/blob/main/python/examples/quote_precision.py">Python example</a> uses the compiled pricing library to generate all the values.</p>
+</details>
+<details id="numbers"><summary>Prices and limits by day</summary>
+<table>
+<caption id="caption"></caption>
+<thead><tr><th scope="col">Days</th><th scope="col">Price</th><th scope="col">Lower</th><th scope="col">Upper</th></tr></thead>
+<tbody></tbody>
+</table>
+</details>
+</section>
+<p id="error" role="alert" hidden>The chart data could not load. The method and Python code above include the calculation.</p>
+</main>
+<script id="prices" type="application/json">[{"days":1,"timeValue":3.836312112e-25,"2":["10.00",0.0,76.44979145],"4":["10.0000",0.0,53.31515377],"6":["10.000000",0.0,42.68191796]},{"days":2,"timeValue":1.051321254e-13,"2":["10.00",0.0,54.05816596],"4":["10.0000",0.0,37.69950677],"6":["10.000000",0.0,30.18067362]},{"days":3,"timeValue":8.725651989e-10,"2":["10.00",0.0,44.13830767],"4":["10.0000",0.0,30.78151838],"6":["10.000000",0.0,24.64241682]},{"days":4,"timeValue":8.926628778e-08,"2":["10.00",0.0,38.22489573],"4":["10.0000",0.0,26.65757689],"6":["10.000000",0.0,21.34095898]},{"days":5,"timeValue":1.533987728e-06,"2":["10.00",0.0,34.18938611],"4":["10.0000",0.0,23.84326161],"6":["10.000002",19.98057124,20.43697717]},{"days":6,"timeValue":1.067079773e-05,"2":["10.00",0.0,31.21049667],"4":["10.0000",0.0,21.76582038],"6":["10.000011",19.9835729,20.07667499]},{"days":7,"timeValue":4.396669175e-05,"2":["10.00",0.0,28.89530514],"4":["10.0000",0.0,20.151234],"6":["10.000044",19.98758725,20.01404943]},{"days":8,"timeValue":0.0001300295306,"2":["10.00",0.0,27.02908298],"4":["10.0001",18.84975339,20.18860973],"6":["10.000130",19.99468216,20.00470974]},{"days":9,"timeValue":0.0003074227365,"2":["10.00",0.0,25.48326382],"4":["10.0003",19.70840695,20.18886827],"6":["10.000307",19.99567836,20.00036139]},{"days":10,"timeValue":0.0006201989571,"2":["10.00",0.0,24.17554676],"4":["10.0006",19.81396802,20.07393933],"6":["10.000620",19.99823227,20.00076088]},{"days":11,"timeValue":0.001113301255,"2":["10.00",0.0,23.05047941],"4":["10.0011",19.90151112,20.05511397],"6":["10.001113",19.99878098,20.00030226]},{"days":12,"timeValue":0.001828987093,"2":["10.00",0.0,22.06915384],"4":["10.0018",19.92029939,20.0207576],"6":["10.001829",19.99951666,20.00050884]},{"days":13,"timeValue":0.002804556956,"2":["10.00",0.0,21.20335716],"4":["10.0028",19.96213189,20.03112103],"6":["10.002805",19.99996076,20.00064967]},{"days":14,"timeValue":0.004071220915,"2":["10.00",0.0,20.43206621],"4":["10.0041",19.98931244,20.03931871],"6":["10.004071",19.9996376,20.00014028]},{"days":15,"timeValue":0.005653796216,"2":["10.01",19.73925127,22.4266976],"4":["10.0057",19.99855118,20.03648176],"6":["10.005654",19.99988698,20.00026852]},{"days":16,"timeValue":0.007570940579,"2":["10.01",19.11244786,21.71455658],"4":["10.0076",19.99372928,20.02356313],"6":["10.007571",19.9998682,20.00016735]},{"days":17,"timeValue":0.009835690064,"2":["10.01",18.54179795,21.06621421],"4":["10.0098",19.97929178,20.00344577],"6":["10.009836",19.99995421,20.00019512]},{"days":18,"timeValue":0.01245613981,"2":["10.01",18.01938865,20.47268027],"4":["10.0125",19.99878153,20.01857509],"6":["10.012456",19.99987305,20.00007147]},{"days":19,"timeValue":0.01543616347,"2":["10.02",19.92664373,21.34127175],"4":["10.0154",19.98562231,20.00230371],"6":["10.015436",19.9998895,20.00005605]},{"days":20,"timeValue":0.01877610925,"2":["10.02",19.42208984,20.80089869],"4":["10.0188",19.99628879,20.0104841],"6":["10.018776",19.99991344,20.00005552]},{"days":21,"timeValue":0.02247343907,"2":["10.02",18.95401889,20.29959854],"4":["10.0225",19.9971183,20.0093988],"6":["10.022473",19.99988459,20.00000749]},{"days":22,"timeValue":0.02652329586,"2":["10.03",19.83287872,20.83102121],"4":["10.0265",19.99210549,20.00287267],"6":["10.026523",19.99991436,20.00002197]},{"days":23,"timeValue":0.03091899515,"2":["10.03",19.39693804,20.37314066],"4":["10.0309",19.99342543,20.00295136],"6":["10.030919",19.99995285,20.00004807]},{"days":24,"timeValue":0.03565244363,"2":["10.04",19.94418439,20.73687626],"4":["10.0357",19.99979218,20.00828947],"6":["10.035652",19.99991975,20.00000479]},{"days":25,"timeValue":0.04071449064,"2":["10.04",19.54123004,20.31790628],"4":["10.0407",19.99505864,20.00271866],"6":["10.040714",19.99992413,20.00000072]},{"days":26,"timeValue":0.04609522007,"2":["10.05",19.92334627,20.58499487],"4":["10.0461",19.99685771,20.00380402],"6":["10.046095",19.99994998,20.00001945]},{"days":27,"timeValue":0.05178419046,"2":["10.05",19.55091443,20.20019468],"4":["10.0518",19.99783104,20.00417232],"6":["10.051784",19.99995621,20.00001963]},{"days":28,"timeValue":0.05777063067,"2":["10.06",19.8361974,20.40611639],"4":["10.0578",19.9987982,20.00462109],"6":["10.057771",19.99999239,20.00005064]},{"days":29,"timeValue":0.0640435981,"2":["10.06",19.49119373,20.05120033],"4":["10.0640",19.99496467,20.00034424],"6":["10.064044",19.99999472,20.0000485]},{"days":30,"timeValue":0.07059210532,"2":["10.07",19.71418136,20.21592861],"4":["10.0706",19.99789939,20.00288712],"6":["10.070592",19.99996981,20.00001969]}]</script>
+<script>
+(() => {
+  "use strict";
+  const byId = id => document.getElementById(id);
+  const amounts = ["2", "4", "6"];
+  const days = byId("days");
+  const grid = byId("grid");
+  const controls = [...document.querySelectorAll('input[name="digits"]')];
+  const text = (id, value) => { byId(id).textContent = value; };
+  const make = (element, parent, value, cls) => {
+    const el = document.createElement(element);
+    if (value !== null) el.textContent = value;
+    if (cls) el.className = cls;
+    parent.append(el);
+    return el;
+  };
+  const dollars = (x, n) => "$" + Number(x).toFixed(n);
+  function percent(p, places) {
+    if (p === 0) return "0";
+    // No endpoint should round onto the known input from either side.
+    while (p !== 20 && places < 9 && Number(p.toFixed(places)) === 20) ++places;
+    return p.toFixed(places);
+  }
+  const precision = (lo, hi) => hi - lo < .001 ? 5 : hi - lo < .1 ? 4 : 2;
+  const unit = d => d + (d === 1 ? " day" : " days");
+  let data;
+  let digit = "2";
+  let day = 7;
+  let jump;
+  let columns = [];
+  let tableRows = [];
+
+  function selectColumn(value) {
+    const previous = day;
+    day = Math.min(30, Math.max(1, value));
+    const row = data[day - 1];
+    const [price, lo, hi] = row[digit];
+    const n = precision(lo, hi);
+    days.value = day;
+    days.setAttribute("aria-valuetext",unit(day));
+    text("term", unit(day));
+    byId("less").disabled = day === 1;
+    byId("more").disabled = day === 30;
+    text("price","$" + price);
+    document.querySelector(".state").classList.toggle("precise",n > 2);
+    text("limits",percent(lo,n) + "–" + percent(hi,n) + "%");
+    const first = data.find(r => r[digit][1] > 0).days;
+    const amount = row.timeValue;
+    const premium = amount < .00000001 ? "less than $0.00000001" :
+      dollars(amount, Math.max(6, 3 - Math.floor(Math.log10(amount))));
+    text("finding", lo === 0 ?
+      "The call is worth $10 plus " + premium + " in time value. Rounding erases that difference." :
+      "The time value of " + premium + " is enough to keep the rounded price above $10.");
+    const one = "$" + data[first-1][digit][0];
+    text("transition", "With " + (first - 1) + " days left, the price rounds to " +
+      dollars(10, Number(digit)) + ". At " + first + " days it rounds to " + one + ", ruling out zero volatility.");
+    jump = day === first ? first - 1 : first;
+    text("compare", (day === first ? "Compare " : "Show ") + unit(jump));
+    const half = .5 * 10 ** (-Number(digit));
+    const lowerPrice = Math.max(10, Number(price) - half);
+    const upperPrice = Number(price) + half;
+    const lower = lowerPrice === 10 ? "$10" : dollars(lowerPrice, Number(digit)+1);
+    const upper = dollars(upperPrice, Number(digit)+1);
+    text("calculation","With " + unit(day) + " to expiry, a price from " + lower +
+      " up to, but excluding, " + upper + " rounds to $" + price + ". The corresponding annual volatility limits are about " +
+      percent(lo,5) + "% and " + percent(hi,5) + "%.");
+    columns[previous-1]?.classList.remove("current");
+    tableRows[previous-1]?.classList.remove("chosen");
+    columns[day-1].classList.add("current");
+    tableRows[day-1].classList.add("chosen");
+    grid.setAttribute("aria-label","Compatible annual volatility for each whole day to expiry. The 20% input lies inside every interval. At " +
+      unit(day) + " the range runs from " + percent(lo,n) + "% to about " + percent(hi,n) + "%. A table follows the chart.");
+  }
+
+  function draw() {
+    const max = Math.ceil(data[0][digit][2]/20)*20;
+    grid.replaceChildren();
+    const labels = document.querySelector(".ticks");
+    const tbody = document.querySelector("tbody");
+    labels.replaceChildren();
+    tbody.replaceChildren();
+    columns = [];
+    tableRows = [];
+    for (let p=0; p<=max; p+=20) {
+      const line = make("div",grid,null,p===20 ? "tick ref" : "tick");
+      line.style.bottom = 100*p/max + "%";
+      make("span",line,p+"%");
+    }
+    for (const r of data) {
+      const [price, lo, hi] = r[digit];
+      const col = make("div",grid,null,"column");
+      col.style.left = 100*(r.days-1)/30 + "%";
+      const bar = make("i",col,null);
+      bar.style.bottom = 100*lo/max + "%";
+      bar.style.height = 100*(hi-lo)/max + "%";
+      if (hi-lo < 1) bar.classList.add("narrow");
+      columns.push(col);
+      if (r.days === 1 || r.days % 5 === 0) {
+        make("span",labels,r.days).style.left = 100*(r.days-.5)/30 + "%";
+      }
+      const tr = make("tr",tbody,null);
+      make("th",tr,r.days).scope="row";
+      for (const value of ["$"+price,percent(lo,5)+"%",percent(hi,5)+"%"]) make("td",tr,value);
+      tableRows.push(tr);
+    }
+    text("caption","Annual volatility limits for prices rounded to " + dollars(10 ** (-Number(digit)),Number(digit)) +
+      ". The upper limit is excluded. Percentages are rounded.");
+    selectColumn(day);
+  }
+
+  function save() {
+    const hash = "#days=" + day + "&decimals=" + digit;
+    const next = new URL(location.href);
+    next.hash = hash;
+    try { history.replaceState(null,"",next.href); } catch { /* Local files can restrict URL updates. */ }
+  }
+  function restore() {
+    const params = new URLSearchParams(location.hash.slice(1));
+    const d = Number(params.get("days"));
+    day = Number.isInteger(d) && d >= 1 && d <= 30 ? d : 7;
+    digit = amounts.includes(params.get("decimals")) ? params.get("decimals") : "2";
+    controls.forEach(input => {input.checked = input.value === digit;});
+    draw();
+  }
+  function choose(value) {
+    selectColumn(value);
+    save();
+  }
+
+  try {
+    data = JSON.parse(byId("prices").textContent);
+    if (data.length !== 30 || !data.every((r, i) => r.days === i+1 && r.timeValue > 0 && amounts.every(d => {
+      const [price, lo, hi] = r[d];
+      return Number(price) >= 10 && lo >= 0 && lo <= 20 && hi > 20 && hi <= 80;
+    }))) throw new Error("Invalid price intervals");
+    restore();
+    controls.forEach(input => input.addEventListener("change",() => {digit=input.value; draw(); save();}));
+    days.addEventListener("input", () => choose(Number(days.value)));
+    byId("less").addEventListener("click", () => choose(day-1));
+    byId("more").addEventListener("click", () => choose(day+1));
+    byId("compare").addEventListener("click", () => choose(jump));
+    const point = e => {
+      const box = grid.getBoundingClientRect();
+      choose(1 + Math.floor(30*(e.clientX-box.left)/box.width));
+    };
+    grid.addEventListener("pointerdown", e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      grid.setPointerCapture(e.pointerId);
+      point(e);
+    });
+    grid.addEventListener("pointermove", e => { if(grid.hasPointerCapture(e.pointerId)) point(e); });
+    window.addEventListener("hashchange",restore);
+    window.addEventListener("pageshow",restore);
+    byId("viewer").hidden = false;
+  } catch {
+    byId("error").hidden = false;
+  }
+})();
+</script>
+</body>
+</html>

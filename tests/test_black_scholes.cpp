@@ -1,6 +1,8 @@
+#include "../src/mills.hpp"
 #include "quant/black_scholes.hpp"
 #include <cmath>
 #include <gtest/gtest.h>
+#include <limits>
 
 using namespace quant::bs;
 
@@ -36,10 +38,14 @@ TEST(BlackScholes, EdgeCases_ZeroT) {
 
 TEST(BlackScholes, EdgeCases_ZeroVol) {
     double S = 130.0, K = 100.0, r = 0.02, q = 0.01, sigma = 0.0, T = 0.5;
-    double forward = S * std::exp((r - q) * T);
-    double df_r = std::exp(-r * T);
-    EXPECT_DOUBLE_EQ(call_price(S, K, r, q, sigma, T), df_r * std::max(0.0, forward - K));
-    EXPECT_DOUBLE_EQ(put_price(S, K, r, q, sigma, T), df_r * std::max(0.0, K - forward));
+    // Discount each leg before subtraction, as in the price bounds for inversion.
+    // Round each leg to double instead of contracting the two products into an FMA.
+    const volatile double stock = S * std::exp(-q * T);
+    const volatile double strike = K * std::exp(-r * T);
+    EXPECT_EQ(call_price(S, K, r, q, sigma, T), stock - strike);
+    EXPECT_EQ(put_price(S, K, r, q, sigma, T), 0.);
+    // Independent 80-digit evaluation on these binary64 inputs.
+    EXPECT_DOUBLE_EQ(call_price(S, K, r, q, sigma, T), 30.34663892013189538559);
 }
 
 TEST(BlackScholesGreeks, SignsAndKnown) {
@@ -87,6 +93,83 @@ TEST(BlackScholes, ImpliedVolCallPut) {
     double ivp = implied_vol_put(S, K, r, q, T, pp);
     EXPECT_NEAR(ivc, sigma, 1e-6);
     EXPECT_NEAR(ivp, sigma, 1e-6);
+}
+
+TEST(BlackScholes, ExactQuoteBoundsAndInvalidInputs) {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    for (auto solve : {implied_vol_call, implied_vol_put}) {
+        const bool call = solve == implied_vol_call;
+        const double s = call ? 100 : 90, k = call ? 90 : 100;
+        EXPECT_EQ(solve(s, k, 0, 0, 1, 10), 0);
+        EXPECT_GT(solve(s, k, 0, 0, 1, std::nextafter(10., 11.)), 0);
+        EXPECT_GT(solve(s, k, 0, 0, 1, std::nextafter(100., 99.)), 0);
+        for (double bad : {std::nextafter(10., 0.), 100., 101., nan, inf, -inf})
+            EXPECT_TRUE(std::isnan(solve(s, k, 0, 0, 25, bad)));
+        EXPECT_TRUE(std::isnan(solve(s, k, 0, 0, 0, 10)));
+        EXPECT_TRUE(std::isnan(solve(0, k, 0, 0, 1, 10)));
+        EXPECT_TRUE(std::isnan(solve(s, -1, 0, 0, 1, 10)));
+        EXPECT_TRUE(std::isnan(solve(s, k, 800, 0, 1, 10)));
+        EXPECT_TRUE(std::isnan(solve(s, k, 0, -800, 1, 10)));
+        for (double bad : {nan, inf, -inf}) {
+            EXPECT_TRUE(std::isnan(solve(bad, k, 0, 0, 1, 15)));
+            EXPECT_TRUE(std::isnan(solve(s, bad, 0, 0, 1, 15)));
+            EXPECT_TRUE(std::isnan(solve(s, k, bad, 0, 1, 15)));
+            EXPECT_TRUE(std::isnan(solve(s, k, 0, bad, 1, 15)));
+            EXPECT_TRUE(std::isnan(solve(s, k, 0, 0, bad, 15)));
+        }
+    }
+    EXPECT_EQ(implied_vol_call(80, 100, 0, 0, 1e-6, 0), 0);
+    EXPECT_EQ(implied_vol_put(100, 80, 0, 0, 1e-6, 0), 0);
+    const double lower = call_price(1000, 900, .025, .02, 0, 2);
+    EXPECT_EQ(implied_vol_call(1000, 900, .025, .02, 2, lower), 0);
+    EXPECT_TRUE(std::isnan(implied_vol_call(1000, 900, .025, .02, 2, std::nextafter(lower, 0.))));
+}
+
+TEST(BlackScholes, RecoverTotalStandardDeviation) {
+    // With equal spot and strike and no carry, price / spot = erf(w / sqrt(8)).
+    for (auto solve : {implied_vol_call, implied_vol_put}) {
+        for (double spot : {1e-100, 100., 1e100}) {
+            for (double w : {1e-17, 1e-7, 1e-6, 1e-4, .2, 1., 4.}) {
+                const double price = spot * std::erf(w / std::sqrt(8.));
+                for (double t : {1e-200, 1. / 365, 1., 1e200})
+                    EXPECT_NEAR(solve(spot, spot, 0, 0, t, price) * std::sqrt(t) / w, 1., 2e-14);
+            }
+        }
+        // 2 * inverse_normal_cdf(.625) * sqrt(365).
+        EXPECT_NEAR(solve(100, 100, 0, 0, 1. / 365, 25), 12.175193001785535, 1e-13);
+    }
+}
+
+TEST(BlackScholes, InvertIndependentPremiums) {
+    // Direct high-precision CDF and bisection, using the same double inputs.
+    EXPECT_NEAR(implied_vol_put(100, 70, 0, 0, 1, .10), .17205786739757889, 1e-14);
+    EXPECT_NEAR(implied_vol_call(70, 100, 0, 0, 1, .10), .17205786739757889, 1e-14);
+    EXPECT_NEAR(implied_vol_call(100, 90, 0, 0, 7. / 365, 10.005), .2889530513798935, 1e-14);
+    constexpr double s = 1e16, k = s + 2;
+    // Discounting these nearly equal legs separately would turn 2 exp(-.05) into 2.
+    EXPECT_DOUBLE_EQ(put_price(s, k, .05, .05, 0, 1), 2 * std::exp(-.05));
+    EXPECT_NEAR(put_price(s, k, .05, .05, 2e-16, 1), 2.06096310327969, 3e-15);
+    EXPECT_NEAR(implied_vol_put(s, k, .05, .05, 1, 2.06096310327969) / 2e-16, 1., 1e-14);
+    EXPECT_NEAR(implied_vol_call(s, k, 0, 0, 1, 1.3700124947296747e-91) / 1e-17, 1., 1e-14);
+    EXPECT_NEAR(call_price(100, 100, .05, 0, 1e-9, 1e-15), 5.076829040319718e-15, 1e-28);
+    EXPECT_NEAR(call_price(1e-200, 2.2e123, 0, 0, 38.588170270108456, 1) / 4.896684684008901e-201, 1., 2e-13);
+}
+
+TEST(BlackScholes, NormalTailAndDividedDifference) {
+    // Compare the compiled Horner evaluation with 80-digit erfc references rounded to double.
+    const auto check = [](double x, double y, double ratio, double slope) {
+        EXPECT_NEAR(quant::lognormal::mills_ratio(x) / ratio, 1., 5e-15);
+        EXPECT_NEAR(quant::lognormal::mills_slope(x, y) / slope, 1., 5e-15);
+    };
+    check(-.25, -.25, 1.548372621547658, 1.3870931553869146);
+    check(-.25, .25, 1.548372621547658, 1.0210960913878628);
+    check(0, std::nextafter(0., 1.), 1.2533141373155003, 1);
+    check(2, 2, .4213692292880545, .15726154142389107);
+    check(2, 4, .4213692292880545, .09235842318724691);
+    check(7, 7.5, .14010418345305023, .018049655297116957);
+    check(36, 50, .027756393731398026, .0005545988678960327);
+    check(60, 61, .016662040889713754, .00027300037463293917);
 }
 
 TEST(BlackScholesGreeks, DeterministicExerciseFollowsForwardAndCalendar) {

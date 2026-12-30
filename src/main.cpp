@@ -255,11 +255,14 @@ bool parse_switch(std::string_view s) {
     return s == "1";
 }
 
-double parse_finite(const char* s) {
+double parse_finite(const char* s, bool allow_subnormal = false) {
     char* end = nullptr;
     errno = 0;
     const double value = std::strtod(s, &end);
-    if (end == s || *end || errno == ERANGE || !std::isfinite(value))
+    // strtod may set ERANGE on a representable subnormal. In particular, bs
+    // can emit such a premium. Never turn an underflowed input silently into zero.
+    if (end == s || *end || !std::isfinite(value) ||
+        (errno == ERANGE && !(allow_subnormal && std::fpclassify(value) == FP_SUBNORMAL)))
         throw std::invalid_argument("Expected a finite number");
     return value;
 }
@@ -318,6 +321,49 @@ McFlags mc_flags(quant::mc::McParams& p, int first, int argc, char** argv, bool 
         throw std::invalid_argument("Monte Carlo Greeks require positive volatility and time");
     apply_thread_override(options.threads);
     return options;
+}
+
+int black_scholes_cli(int argc, char** argv, bool invert) {
+    const bool json = std::string_view(argv[argc - 1]) == "--json";
+    if (argc != (json ? 10 : 9))
+        throw std::invalid_argument(invert ? "iv <call|put> <S> <K> <r> <q> <T> <price> [--json]"
+                                           : "bs <S> <K> <r> <q> <sigma> <T> <call|put> [--json]");
+    const bool call = parse_option(argv[invert ? 2 : 8]) == quant::OptionType::Call;
+    const int start = invert ? 3 : 2;
+    const auto number = [argv](int i) { return parse_finite(argv[i], true); };
+    const double spot = number(start);
+    const double strike = number(start + 1);
+    const double rate = number(start + 2);
+    const double yield = number(start + 3);
+    const double time = number(7);
+    if (spot <= 0 || strike <= 0)
+        throw std::invalid_argument("Spot and strike must be positive");
+
+    // The printed quote is often the next command's input. Preserve its time value.
+    std::cout << std::setprecision(std::numeric_limits<double>::max_digits10);
+    if (invert) {
+        if (time <= 0)
+            throw std::invalid_argument("Volatility requires positive time to expiry");
+        const double price = number(8);
+        const auto solve = call ? quant::bs::implied_vol_call : quant::bs::implied_vol_put;
+        const double iv = solve(spot, strike, rate, yield, time, price);
+        if (!std::isfinite(iv))
+            throw std::domain_error("No finite implied volatility for this price and contract");
+        if (json)
+            std::cout << "{\"iv\":" << iv << "}\n";
+        else
+            std::cout << iv << '\n';
+    } else {
+        const double sigma = number(6);
+        if (sigma < 0 || time < 0)
+            throw std::invalid_argument("Volatility and time cannot be negative");
+        const double price = call ? quant::bs::call_price(spot, strike, rate, yield, sigma, time)
+                                  : quant::bs::put_price(spot, strike, rate, yield, sigma, time);
+        if (!std::isfinite(price) || price < 0)
+            throw std::domain_error("Price outside numerical range");
+        print_scalar(price, json);
+    }
+    return 0;
 }
 
 int american_cli(int argc, char** argv) {
@@ -431,65 +477,13 @@ int main(int argc, char** argv) {
         return 0;
     }
     std::string engine = argv[1];
-    if (engine == "bs") {
-        if (argc < 9) {
-            std::cerr << "bs <S> <K> <r> <q> <sigma> <T> <call|put> [--json]\n";
+    if (engine == "bs" || engine == "iv") {
+        try {
+            return black_scholes_cli(argc, argv, engine == "iv");
+        } catch (const std::exception& e) {
+            std::cerr << engine << ": " << e.what() << '\n';
             return 1;
         }
-        double S = std::atof(argv[2]);
-        double K = std::atof(argv[3]);
-        double r = std::atof(argv[4]);
-        double q = std::atof(argv[5]);
-        double sig = std::atof(argv[6]);
-        double T = std::atof(argv[7]);
-        std::string type = argv[8];
-        bool json = false;
-        for (int idx = 9; idx < argc; ++idx) {
-            std::string flag = argv[idx];
-            if (flag == "--json") {
-                json = true;
-            } else {
-                std::cerr << "Unknown flag " << flag << "\n";
-                return 1;
-            }
-        }
-        if (type == "call") {
-            double price = quant::bs::call_price(S, K, r, q, sig, T);
-            print_scalar(price, json);
-        } else {
-            double price = quant::bs::put_price(S, K, r, q, sig, T);
-            print_scalar(price, json);
-        }
-        return 0;
-    } else if (engine == "iv") {
-        if (argc < 9) {
-            std::cerr << "iv <call|put> <S> <K> <r> <q> <T> <price> [--json]\n";
-            return 1;
-        }
-        std::string type = argv[2];
-        double S = std::atof(argv[3]);
-        double K = std::atof(argv[4]);
-        double r = std::atof(argv[5]);
-        double q = std::atof(argv[6]);
-        double T = std::atof(argv[7]);
-        double price = std::atof(argv[8]);
-        bool json = false;
-        for (int idx = 9; idx < argc; ++idx) {
-            std::string flag = argv[idx];
-            if (flag == "--json")
-                json = true;
-            else {
-                std::cerr << "Unknown flag " << flag << "\n";
-                return 1;
-            }
-        }
-        double iv = (type == "call") ? quant::bs::implied_vol_call(S, K, r, q, T, price)
-                                     : quant::bs::implied_vol_put(S, K, r, q, T, price);
-        if (json)
-            std::cout << "{\"iv\":" << iv << "}\n";
-        else
-            std::cout << iv << "\n";
-        return 0;
     } else if (engine == "mc") {
         if (argc < 12) {
             std::cerr << "mc <S> <K> <r> <q> <sigma> <T> <paths> <seed> <antithetic:0|1> <qmc_mode> "

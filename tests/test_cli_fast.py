@@ -404,7 +404,51 @@ def smoke_sobol_contracts(cli: Path) -> None:
     assert strict(*asian)["std_error"] == 0
 
 
+def smoke_quote_inversion(cli: Path) -> None:
+    # Actually hand the printed price to iv. A separately computed price
+    # would miss the loss of all time value at six significant figures.
+    for kind, spot, strike in (("call", "100", "90"), ("put", "90", "100")):
+        for rate, days in (("0", 7), ("0.05", 5)):
+            years = str(days / 365)
+            legs = (spot, strike, rate, "0")
+            bs = ("bs", *legs, ".2", years, kind)
+            plain = run_cli_plain(cli, *bs)
+            printed = json.loads(run_cli_plain(cli, *bs, "--json"))["price"]
+            assert printed == float(plain)
+            assert printed > 0 and math.isfinite(printed)
+            args = ("iv", kind, *legs, years)
+            iv = float(run_cli_plain(cli, *args, plain))
+            report = json.loads(run_cli_plain(cli, *args, str(printed), "--json"))
+            assert iv == report["iv"] and abs(iv - 0.2) < 1e-9, (bs, printed, iv)
+
+    # A representable subnormal quote must survive the command boundary.
+    tiny = run_cli_plain(cli, "bs", "100", "200", "0", "0", ".01845", "1", "call")
+    assert 0 < float(tiny) < 1e-308
+    v = run_cli_plain(cli, "iv", "call", "100", "200", "0", "0", "1", tiny)
+    assert abs(float(v) - 0.01845) < 1e-12
+    for command in (
+        "bs 100 90 0 0 .2 1 typo",
+        "bs 100 90 0 0 .2bad 1 put",
+        "bs 100 90 0 0 -1 1 call",
+        "bs 100 90 0 0 .2 -1 call",
+        "bs 100 90 0 0 .2 1 call --json",
+        "iv typo 100 100 0 0 1 5",
+        "iv call 100 100 0 0 1 5bad",
+        "iv put 100 100 0 0 1 nan",
+        "iv put 100 100 0 0 1 1e-400",
+        "iv call 100 90 .05 0 .0136986301369863 10.0616",
+        "iv call 100 100 0 0 25 100",
+        "iv put 100 100 0 0 0 0",
+        "iv call 100 100 0 0 1 5 extra",
+    ):
+        proc = subprocess.run(
+            [str(cli), *command.split(), "--json"], text=True, capture_output=True
+        )
+        assert proc.returncode > 0 and proc.stderr and not proc.stdout, command
+
+
 def smoke_cli(cli: Path) -> None:
+    smoke_quote_inversion(cli)
     # Black–Scholes analytics + implied vol
     spot, strike, rate, div, vol, tenor = 100.0, 95.0, 0.01, 0.005, 0.22, 0.75
     bs_json = run_cli_json(

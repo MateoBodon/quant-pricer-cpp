@@ -32,6 +32,15 @@ The [zero-volatility calculation](../product/DETERMINISTIC_GREEKS.md)
 shows where the slope changes. The [interactive chart](https://mateobodon.github.io/quant-pricer-cpp/docs/images/zero-volatility.html)
 compares delta with a fresh price after a move.
 
+## Recover volatility from a price
+
+Use `bs_iv_call(spot, strike, rate, dividend, years, price)` with
+the full call price. For a put, use `bs_iv_put` with the same
+argument order. A price rounded to cents can leave a wide
+[range of possible volatilities](https://mateobodon.github.io/quant-pricer-cpp/docs/images/implied-volatility.html).
+The [worked example](https://github.com/MateoBodon/quant-pricer-cpp/blob/main/docs/product/IMPLIED_VOLATILITY.md)
+inverts both endpoints for a call near expiry.
+
 ## Price a book
 
 For a list of calls and puts, `quant::portfolio::price_risk`
